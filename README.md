@@ -1,36 +1,178 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# Ricambi chiari — prototipo locale
 
-## Getting Started
+Applicazione Next.js locale per cercare uno o più codici produttore su Tecno Garden, Errezeta Garden e Kramp e mostrare tutte le offerte pertinenti senza confondere originali, aftermarket, compatibilità e confezioni.
 
-First, run the development server:
+## Requisiti
+
+- Node.js 20.19+ oppure 22.13+ (il progetto può avviarsi con versioni leggermente precedenti, ma alcune dipendenze dichiarano questi minimi)
+- npm
+- accessi rivenditore validi per i portali che si desidera interrogare
+- una chiave API OpenAI con accesso al modello scelto, solo per la modalità agente sperimentale
+
+## Prima installazione
+
+```bash
+npm install
+npm run playwright:install
+```
+
+Il secondo comando installa il Chromium gestito da Playwright. Non viene usato il profilo del browser personale.
+
+## Login Tecno Garden
+
+Metodo consigliato: avviare l'app e consultare **Gestione accessi**. L'app verifica la sessione in background e distingue chiaramente **Accesso attivo**, **Sessione scaduta** e **Stato da verificare**. Usare **Accedi di nuovo** soltanto quando la sessione è scaduta; **Verifica ora** non apre finestre. Quando serve il login si apre un Chromium dedicato: inserire le credenziali esclusivamente nel sito Tecno Garden. L'app rileva l'accesso, verifica una pagina prodotto, salva la sessione e chiude automaticamente il browser. Non è necessario usare il terminale né premere Invio.
+
+Il comando seguente rimane disponibile come procedura manuale di emergenza:
+
+```bash
+npm run login:tecnogarden
+```
+
+Si apre un Chromium dedicato e visibile. Inserire codice cliente e password direttamente nel sito, completare eventuali OTP o CAPTCHA manualmente e poi premere Invio nel terminale. Lo script verifica l'accesso su una pagina prodotto e salva lo storage state in `.auth/tecnogarden.json` con permessi `0600` (quando supportati).
+
+Le credenziali non passano dall'applicazione. `.auth/` è esclusa da Git e non si trova in `public/`. Se la sessione scade, ripetere il comando. Lo script non tenta di aggirare CAPTCHA, OTP o blocchi di accesso.
+
+## Stato Granit: automazione bloccata
+
+Il sito Granit ha mostrato una verifica Cloudflare/Turnstile ripetuta durante l'ispezione automatizzata del 29 ottobre 2026, mentre il browser normale dell'utente accede senza challenge. Questo indica un blocco specifico del browser controllato da Playwright. Il prototipo non tenta di aggirarlo.
+
+```bash
+npm run login:granit
+```
+
+Il comando sopra resta disponibile soltanto come helper diagnostico con profilo Chromium separato in `.playwright-profile/granit`; nelle prove correnti la verifica entra in loop e non produce una sessione utilizzabile. Non continuare a ripetere il challenge e non riutilizzare il profilo browser personale.
+
+Granit non viene esposto tra i fornitori dell'app. Potrà essere rivalutato soltanto con un accesso approvato, whitelist o canale di integrazione fornito da Granit; non verranno usati stealth, copia di cookie personali o tecniche di fingerprint evasion.
+
+## Login Errezeta
+
+L'ispezione pubblica del 29 ottobre 2026 ha confermato che Errezeta risponde normalmente a Playwright senza una verifica anti-bot. Le ricerche pubbliche hanno restituito due prodotti per `698369` e un prodotto per `35061504`; prezzi e condizioni cliente non sono visibili senza accesso.
+
+Metodo consigliato: usare **Gestione accessi** nell'app. **Verifica ora** controlla la sessione Errezeta senza aprire un browser visibile; **Accedi di nuovo** compare quando la sessione risulta scaduta. Le credenziali vengono inserite direttamente nel portale; verifica, salvataggio e chiusura del browser sono automatici.
+
+Come fallback da terminale:
+
+```bash
+npm run login:errezeta
+```
+
+Inserire e-mail e password direttamente nel browser dedicato, mai nel terminale. Dopo il login, premere Invio: lo script apre una pagina prodotto nota, verifica la presenza di sessione o dati commerciali e salva `.auth/errezeta.json` con permessi `0600` dove supportati.
+
+L'adapter Errezeta supporta sia navigazione deterministica sia Terra/Astra. Estrae prezzo cliente, prezzo base mostrato, disponibilità e trattamento fiscale “Tasse escluse”. Mantiene invece originale/aftermarket come non verificato quando il portale non lo dichiara esplicitamente e non interpreta automaticamente il marchio della macchina come marca fisica del ricambio.
+
+## Login Kramp
+
+Kramp è disponibile come terzo fornitore con adapter deterministico. Usare **Gestione accessi**: si apre un Chromium dedicato sulla pagina Kramp, le credenziali vengono inserite esclusivamente nel portale e il completamento del login viene rilevato automaticamente. Eventuali OTP o CAPTCHA devono essere completati manualmente e non vengono aggirati.
+
+Il comando diagnostico seguente rimane disponibile:
+
+```bash
+npm run test:kramp-login
+```
+
+La sessione viene salvata in `.auth/kramp.json`. L'adapter limita l'estrazione alla griglia dei risultati, escludendo i prodotti suggeriti, e usa azioni di sola lettura per rivelare prezzo netto e disponibilità. Conserva separatamente il prezzo “Lordo” e il prezzo “Netto” mostrati da Kramp, ma lascia l'IVA non verificata. La quantità per confezione viene riportata quando dichiarata; la base prezzo resta non verificata. Kramp non è disponibile nella modalità agente.
+
+La gestione accessi via UI è disponibile soltanto da `localhost`/`127.0.0.1`, accetta richieste della stessa origine e consente una sola finestra di login alla volta. Una procedura bloccata può essere chiusa con **Annulla**. Una ricerca, una verifica e un login non possono essere eseguiti contemporaneamente. La procedura scade dopo dieci minuti e non tenta di superare CAPTCHA, OTP o blocchi: questi passaggi restano manuali nel sito del fornitore.
+
+Lo stato **Accesso attivo** è considerato recente per dieci minuti. Dopo tale intervallo la UI torna a **Stato da verificare** invece di promettere che la sessione sia ancora valida. Ogni ricerca riuscita rinnova automaticamente lo stato; una risposta `login_required` lo cambia subito in **Sessione scaduta** e propone **Accedi di nuovo**.
+
+## Avvio e ricerca
 
 ```bash
 npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+Aprire [http://localhost:3000](http://localhost:3000), scegliere uno o più fornitori e inserire uno o più codici, uno per riga. La ricerca multipla accetta fino a 10 codici distinti, usa soltanto gli adapter deterministici, elabora i codici in sequenza e interroga i fornitori selezionati in parallelo per ciascun codice. La UI mostra avanzamento, permette l'annullamento e conserva i risultati già completati in schede: una scheda per codice e un solo gruppo di offerte visibile alla volta. Le schede supportano mouse, tastiera e scorrimento orizzontale sugli schermi stretti. Il job è solo in memoria: un riavvio dell'app lo perde.
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+Ogni offerta mostra anche l'immagine prodotto quando il fornitore la espone; in caso contrario viene usato un segnaposto. L'immagine è informativa e non partecipa al matching o alla classificazione. Gli script `dev` e `start` forzano il bind a `127.0.0.1`; non avviare manualmente il server con `-H 0.0.0.0`.
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+### Adapter agente sperimentale
 
-## Learn More
+La UI permette di scegliere tra:
 
-To learn more about Next.js, take a look at the following resources:
+- **Adapter deterministico**: il percorso Playwright verificato esistente; non usa API AI.
+- **Agente AI sperimentale**: Terra (`gpt-6.1-terra`, predefinito) o Astra (`gpt-6-astra`) controlla la ricerca nel browser locale tramite il `ComputerToolset` ufficiale. Dopo la navigazione, prezzi, codici e disponibilità vengono ancora estratti e validati dal parser deterministico.
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+Per provarlo, copiare `.env.example` in `.env.local`, inserire la propria chiave API e riavviare `npm run dev`:
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+```bash
+cp .env.example .env.local
+```
 
-## Deploy on Vercel
+Inserire la chiave direttamente nel file locale, mai in chat, codice sorgente o output condiviso. `.env.local` è escluso da Git. L'accesso a ChatGPT o Codex non include automaticamente credito o autorizzazioni API; il progetto OpenAI deve poter usare il modello selezionato.
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
+Durante la ricerca agente, screenshot del browser contenenti prezzi e altri dati visibili dell'account vengono inviati all'API OpenAI. Le richieste usano `store: false`; l'app non salva né registra screenshot e non permette al modello di compilare campi di login. L'agente è limitato al dominio Tecno Garden e non può aprire carrello, lista desideri, account o ordini. Una richiesta di conferma di sicurezza interrompe il lavoro invece di essere approvata automaticamente.
 
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+La UI mostra durata totale e tempi delle singole fasi (avvio browser, verifica sessione, ricerca/navigazione e dettagli prodotto). Per l'agente mostra inoltre modello, numero di chiamate API e token. Non calcola un costo monetario perché prezzi e condizioni API possono cambiare. Ogni prova API può generare costi.
+
+Gli endpoint `POST /api/search` e `POST /api/batch-search` accettano solo JSON, verificano l'origine locale, validano i codici e permettono un solo lavoro attivo nel processo. Il batch espone stato via `GET /api/batch-search` e annullamento via `DELETE`; job e lock sono intenzionalmente in memoria, adatti solo a questo prototipo locale a processo singolo, non a più istanze o alla produzione.
+
+I fornitori selezionati vengono interrogati in parallelo, ciascuno nel proprio browser context isolato. All'interno di un fornitore vengono aperte al massimo tre pagine dettaglio contemporaneamente. Nel percorso deterministico Tecno Garden blocca immagini, font e media nel browser di automazione; Errezeta conserva le risorse richieste dal suo storefront perché l'intercettazione ne impediva l'inizializzazione affidabile. Le immagini mostrate nella UI sono caricate separatamente dal browser dell'utente.
+
+## Verifiche di sviluppo
+
+```bash
+npm run typecheck
+npm run lint
+npm test
+npm run build
+```
+
+I test coprono normalizzazione dei prezzi italiani, preservazione dei codici, natura del prodotto, tipo di corrispondenza, incertezza della base prezzo delle confezioni e classificazione prudente degli esiti di ricerca. Non simulano il sito remoto.
+
+Per una regressione manuale sui portali reali, dopo avere verificato le tre sessioni locali:
+
+```bash
+npm run regression:live
+```
+
+Il comando esegue sequenzialmente un piccolo insieme di ricerche note e controlla soltanto stato e numero minimo di offerte; non salva prezzi, disponibilità, HTML, screenshot, cookie o credenziali. È possibile limitare il controllo a un fornitore, per esempio con `npm run regression:live -- kramp`. Non viene eseguito durante l'uso normale, la build o i test automatici, così non rallenta l'app e non genera traffico remoto non necessario. Le soglie sono baseline puntuali: se un catalogo cambia legittimamente, vanno aggiornate solo dopo un confronto manuale con il portale.
+
+Ogni risultato API include inoltre una diagnostica strutturata e sicura composta da codice, fase ed eventuale conteggio osservato. La diagnostica non contiene testo delle pagine, URL visitati, prezzi, cookie o dati dell'account; nella UI è mostrata come **Esito tecnico**.
+
+## Risoluzione problemi
+
+- **“Chromium non è installato”**: eseguire `npm run playwright:install`.
+- **“Accesso richiesto”**: usare **Rinnova accesso** in Gestione accessi; i comandi `npm run login:*` restano disponibili come fallback.
+- **Timeout**: verificare la connessione e riprovare manualmente; non ci sono retry automatici.
+- **Blocco di accesso/CAPTCHA**: aprire il sito manualmente. Il prototipo si ferma e non aggira la protezione.
+- **Errore di estrazione**: la struttura del sito potrebbe essere cambiata. I campi non verificabili non vengono inventati e un prezzo mancante non viene mostrato come zero.
+- **Ricerca già in corso**: attendere la fine; non esiste una coda in background.
+- **“OPENAI_API_KEY non configurata”**: creare `.env.local` come sopra e riavviare il server.
+- **Modello non disponibile**: verificare nel progetto OpenAI l'accesso a `gpt-6.1-terra` o `gpt-6-astra`; provare prima Terra.
+- **Errore dell'agente**: riprovare con lo stesso codice e conservare durata e token mostrati. Non esistono retry automatici.
+
+## Limiti intenzionali
+
+- Tecno Garden, Errezeta Garden e Kramp, una persona e fino a 10 codici per ricerca multipla.
+- Nessun database, coda, worker separato, cloud, ordine o modifica del carrello.
+- Nessuna persistenza dei risultati.
+- Le immagini restano sui domini autorizzati dei fornitori e sono caricate direttamente dal browser, senza copiarle nel progetto; possono quindi non essere disponibili se il fornitore le rimuove o ne blocca il caricamento.
+- Timeout massimo di 60 secondi per l'adapter deterministico e 120 secondi per l'agente; il browser viene chiuso anche in caso di errore o timeout.
+- La concorrenza è volutamente limitata: tre dettagli per fornitore e un solo confronto complessivo, senza retry automatici.
+- Prezzi e disponibilità sono puntuali e legati all'account. La base prezzo resta “non verificata” finché il sito non la dichiara chiaramente.
+- Lo storage state può non essere sufficiente se Tecno Garden introduce requisiti legati a un profilo persistente; in quel caso il flusso di login dovrà essere adattato, senza riusare il profilo personale.
+- L'agente è un esperimento locale: non è un fallback automatico, non estrae autonomamente i valori commerciali e non rende il flusso pronto per la produzione.
+
+## Protocollo di confronto suggerito
+
+Provare ogni codice prima con l'adapter deterministico, poi con Terra e infine con Astra. Per ogni esecuzione annotare: offerte attese/trovate, campi incompleti, durata, chiamate API e token. Ripetere almeno tre volte in momenti diversi prima di trarre conclusioni sull'affidabilità. Non confrontare risultati commerciali ottenuti in momenti diversi come se prezzi e disponibilità fossero immutabili.
+
+## Stato della verifica
+
+L'esplorazione pubblica del 28 ottobre 2026 ha confermato i campi e i percorsi correnti del sito. Il 29 ottobre 2026 sono stati completati lookup Playwright locali autenticati per `698369` e `35061504`: sono state trovate rispettivamente tre e due offerte, con prezzo di listino, prezzo cliente e disponibilità estratti per ciascuna. I valori commerciali non sono riportati nella documentazione perché legati all'account e al momento della ricerca. Non sono ancora stati eseguiti test di affidabilità ripetuti nel tempo.
+
+L'adapter agente Tecno Garden è stato provato live dall'utente con Terra e Astra sui due codici noti, ottenendo le stesse offerte del percorso deterministico. Questo resta un test funzionale ristretto, non una prova di affidabilità ripetuta.
+
+Il 29 ottobre 2026 l'adapter deterministico Errezeta è stato verificato end-to-end con sessione locale: `698369` ha restituito due offerte e `35061504` una, con prezzi cliente, prezzi base, disponibilità e tasse escluse. L'adapter agente Errezeta è compilato e testato staticamente, ma deve ancora essere provato live dall'utente con Terra e Astra.
+
+Il 30 ottobre 2026 Kramp è stato verificato con login manuale locale e senza challenge anti-automazione. L'adapter deterministico ha completato `698369` in circa 11,6 secondi con tre offerte e `35061504` in circa 13,8 secondi con due offerte. Ha estratto codici, riferimenti originali, prezzo lordo e netto mostrati, disponibilità, marchio, quantità per confezione e immagini. Per `35061504` le due corrispondenze restano prudentemente “da verificare”, perché Kramp dichiara riferimenti differenti o con suffisso e il prototipo non normalizza tali suffissi senza una regola verificata. Sono prove puntuali, non test di affidabilità ripetuti.
+
+Dopo l'ottimizzazione locale del 29 ottobre 2026, una prova deterministica parallela di `35061504` ha completato entrambi i fornitori in circa 12,5 secondi: Tecno Garden ha restituito due offerte ed Errezeta una. In prove separate, `698369` ha richiesto circa 6,4 secondi su Tecno Garden e 5,5 secondi su Errezeta. Sono misure puntuali, non garanzie né test di carico o affidabilità ripetuta.
+
+Queste sono quattro soglie diverse:
+
+1. **Esplorazione browser riuscita**: una visita manuale/remota ha osservato il comportamento del sito.
+2. **Lookup locale automatizzato funzionante**: Playwright locale, con sessione locale, restituisce le offerte reali.
+3. **Affidabilità ripetuta**: più ricerche in momenti diversi hanno confermato selettori e tempi.
+4. **Prontezza produttiva**: richiederebbe sicurezza, osservabilità, gestione operativa e test ulteriori; non è l'obiettivo di questa fase.

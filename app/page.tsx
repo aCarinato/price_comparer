@@ -1,69 +1,23 @@
-import Image from "next/image";
+import SearchClient from "./search-client";
 import styles from "./page.module.css";
 
 export default function Home() {
   return (
     <div className={styles.page}>
+      <header className={styles.siteHeader}>
+        <div className={styles.brandMark} aria-hidden="true">R</div>
+        <div><strong>Ricambi chiari</strong><span>Confronto fornitori</span></div>
+        <span className={styles.phase}>Prototipo · Fase 1</span>
+      </header>
       <main className={styles.main}>
-        <Image
-          className={styles.logo}
-          src="/next.svg"
-          alt="Next.js logo"
-          width={100}
-          height={20}
-          priority
-        />
-        <div className={styles.intro}>
-          <h1>
-            To get started, edit the{" "}
-            <code className={styles.code}>page.tsx</code> file.
-          </h1>
-          <p>
-            Looking for a starting point or more instructions? Head over to{" "}
-            <a
-              href="https://vercel.com/templates?framework=next.js&utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              target="_blank"
-              rel="noopener noreferrer"
-            >
-              Templates
-            </a>{" "}
-            or the{" "}
-            <a
-              href="https://nextjs.org/learn?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              target="_blank"
-              rel="noopener noreferrer"
-            >
-              Learning
-            </a>{" "}
-            center.
-          </p>
-        </div>
-        <div className={styles.ctas}>
-          <a
-            className={styles.primary}
-            href="https://vercel.com/new?utm_source=create-next-app&utm_medium=appdir-template&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            <Image
-              className={styles.logo}
-              src="/vercel.svg"
-              alt="Vercel logomark"
-              width={16}
-              height={14}
-            />
-            Deploy Now
-          </a>
-          <a
-            className={styles.secondary}
-            href="https://nextjs.org/docs?utm_source=create-next-app&utm_medium=appdir-template&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            Documentation
-          </a>
-        </div>
+        <section className={styles.hero}>
+          <p className={styles.eyebrow}>Decisioni d’acquisto, senza giri inutili</p>
+          <h1>Tutte le offerte per il ricambio che stai cercando.</h1>
+          <p>Inserisci un codice produttore. Vedrai ogni corrispondenza trovata, con prezzo cliente, disponibilità e natura del prodotto senza confondere originali e alternative.</p>
+        </section>
+        <SearchClient />
       </main>
+      <footer className={styles.siteFooter}>I dati arrivano dal sito del fornitore al momento della ricerca. Verificali prima dell’acquisto.</footer>
     </div>
   );
 }
