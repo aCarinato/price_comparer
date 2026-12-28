@@ -21,5 +21,8 @@ export function getSupplierAdapter(
   if (id === "errezeta" && options.method === "agent") {
     return createErrezetaAgentAdapter(options.agentModel ?? "gpt-6.1-terra");
   }
+  if (options.method !== undefined && options.method !== "deterministic") {
+    throw new Error("Metodo non disponibile per questo fornitore.");
+  }
   return adapters[id];
 }

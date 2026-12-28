@@ -1,6 +1,6 @@
 # Ricambi chiari — prototipo locale
 
-Applicazione Next.js locale per cercare uno o più codici produttore su Tecno Garden, Errezeta Garden e Kramp e mostrare tutte le offerte pertinenti senza confondere originali, aftermarket, compatibilità e confezioni.
+Applicazione Next.js locale per cercare uno o più codici produttore su Tecno Garden, Errezeta Garden, Kramp e Granit e mostrare tutte le offerte pertinenti senza confondere originali, aftermarket, compatibilità e confezioni.
 
 ## Requisiti
 
@@ -86,9 +86,19 @@ Aprire [http://localhost:3000](http://localhost:3000), scegliere uno o più forn
 
 Ogni offerta mostra anche l'immagine prodotto quando il fornitore la espone; in caso contrario viene usato un segnaposto. L'immagine è informativa e non partecipa al matching o alla classificazione. Gli script `dev` e `start` forzano il bind a `127.0.0.1`; non avviare manualmente il server con `-H 0.0.0.0`.
 
-### Estensione Chrome locale — prove Tecno Garden, Granit, Errezeta Garden e Kramp
+### Metodo di ricerca
 
-L'estensione è facoltativa. L'indicatore mostra se Chrome la rileva e quale versione è in uso. Con `npm run dev`, i pulsanti di prova per Tecno Garden, Granit, Errezeta Garden e Kramp cercano un singolo codice usando la sessione del profilo Chrome. Il pulsante **Cerca offerte** avvia il metodo scelto nel modulo.
+Scegliere il metodo e i fornitori, inserire il codice e premere **Cerca offerte**. Il modulo conserva il testo e le scelte passando da un metodo all’altro. I fornitori incompatibili risultano disabilitati. Con più codici il modulo richiede di selezionare esplicitamente **Playwright**.
+
+| Metodo | Fornitori | Codici | Sessione |
+|---|---|---|---|
+| Playwright | Tecno Garden, Errezeta Garden, Kramp | Da 1 a 10 | Gestione accessi |
+| Chrome Extension | Tecno Garden, Errezeta Garden, Kramp, Granit | 1 | Profilo Chrome, accesso verificato durante la ricerca |
+| Agente AI | Tecno Garden, Errezeta Garden | 1 | Gestione accessi, con modello Terra o Astra |
+
+### Estensione Chrome locale
+
+L’estensione è facoltativa. Il pilot 0.6.0 confronta i fornitori selezionati in sequenza. Con **Chrome Extension**, usare **Abilita** per ciascun sito che richiede il permesso. Si può deselezionare un sito per escluderlo dal confronto. **Sito abilitato** indica solo il permesso concesso. Accedere separatamente ai portali nel profilo Chrome dell’estensione. **Granit richiede una scheda in primo piano**. Lasciare in background le schede degli altri fornitori.
 
 L'app Next.js e l'estensione hanno installazioni e build separate. Da una nuova copia del repository:
 
@@ -113,7 +123,7 @@ Installazione manuale in Chrome:
 2. Attivare **Modalità sviluppatore**.
 3. Fare clic su **Carica estensione non pacchettizzata** e scegliere la cartella `chrome-mv3-pilot` indicata sopra, non la cartella `extension/` e non `.output/chrome-mv3`.
 4. Verificare che Chrome mostri l'ID `iecaedgjnjaihdmjignbdnkkbkemnmkd`.
-5. In un terminale separato eseguire `npm run dev`, quindi aprire `http://127.0.0.1:3000` oppure `http://localhost:3000`. L'indicatore deve mostrare **Estensione connessa**, **Versione 0.5.0** e **Protocollo 1**.
+5. In un terminale separato eseguire `npm run dev`, quindi aprire `http://127.0.0.1:3000` oppure `http://localhost:3000`. L'indicatore deve mostrare **Estensione connessa**, **Versione 0.6.0** e **Protocollo 1**.
 
 L'ID è stabile grazie alla chiave pubblica di sviluppo in `lib/extension/config.json`. La build locale consente messaggi esterni soltanto da `http://localhost:3000` e `http://127.0.0.1:3000`, con porta verificata anche dal service worker. La build `npm run extension:build:production` esclude la connessione locale e i permessi fornitore.
 
@@ -122,9 +132,9 @@ Dopo ogni nuova `npm run extension:build`, tornare a `chrome://extensions/`, pre
 Per confrontare il codice `698369`:
 
 1. Accedere manualmente a [Tecno Garden](https://www.tecnogarden.com/) nello stesso profilo Chrome in cui è caricata l'estensione. Tornare all'app e inserire solo `698369`.
-2. Premere **Cerca Tecno Garden in Chrome (test)**. Se richiesto, concedere il permesso per `www.tecnogarden.com`. L'estensione usa una scheda in background per la ricerca e i dettagli. Lasciarla in background fino al risultato.
+2. Selezionare **Chrome Extension** e solo **Tecno Garden**, premere **Abilita Tecno Garden** se necessario, poi **Cerca offerte**. L'estensione usa una scheda in background per la ricerca e i dettagli. Lasciarla in background fino al risultato.
 3. Annotare le offerte, i codici e i riferimenti, il prezzo cliente, l'IVA, la confezione o base prezzo, la disponibilità e il tempo. Usare **Apri prodotto** per controllare i campi dichiarati nel portale.
-4. Verificare che **Gestione accessi** abbia una sessione Playwright per Tecno Garden con lo stesso account. Selezionare solo **Tecno Garden** e **Adapter deterministico**, lasciare `698369` e premere **Cerca offerte**. Confrontare i campi per codice articolo, tenendo conto dell'orario di ciascuna ricerca.
+4. Verificare che **Gestione accessi** abbia una sessione Playwright per Tecno Garden con lo stesso account. Selezionare solo **Tecno Garden** e **Playwright**, lasciare `698369` e premere **Cerca offerte**. Confrontare i campi per codice articolo, tenendo conto dell'orario di ciascuna ricerca.
 
 Il permesso opzionale `scripting` consente di leggere i dati visibili e usare i controlli di ricerca nella scheda dedicata. L'estensione usa `webRequest` per confermare la richiesta del filtro e l'eventuale blocco di accesso sulla stessa scheda. Entrambi sono richiesti insieme all'accesso al solo dominio Tecno Garden. Per provare il rifiuto, annullare la richiesta quando Chrome la mostra. I permessi sul sito si gestiscono da **Dettagli** dell'estensione in `chrome://extensions/`.
 
@@ -132,7 +142,7 @@ Per la verifica Granit usare un solo codice, per esempio `698369`:
 
 1. Nel profilo Chrome con l'estensione, verificare che la pagina Granit mostri **Il Mio GRANIT** dopo l'accesso. [Granit Parts](https://www.granit-parts.it/)
 2. Per raccogliere la diagnostica, aprire **service worker** nella scheda di Ricambi Chiari in `chrome://extensions/` e tenere aperta **Console**.
-3. Aggiornare l'app, inserire `698369` e premere **Verifica Granit in scheda visibile (test)**. Concedere l'accesso al sito se richiesto e lasciare selezionata la nuova scheda Granit fino al termine della verifica.
+3. Selezionare **Chrome Extension** e solo **Granit**, inserire `698369`, premere **Abilita Granit** se necessario e poi **Cerca offerte**. Lasciare selezionata la nuova scheda Granit fino al termine della verifica.
 4. Se tutti i prezzi mancano nell'app, controllare se la scheda Granit lasciata aperta mostra **Lordo** e **Netto** per `33270302`. Copiare la riga **[Granit] Dati commerciali** dalla console.
 5. Per l'articolo `33270302`, verificare il nome **GRANIT Filtro aria** e confrontare **Lordo**, **Netto**, IVA e disponibilità con la pagina dei risultati. Controllare anche la confezione da sei di `7154216` e la dicitura **da richiedere** di `17587698369`.
 6. Per verificare l'esito vuoto, cercare `182004340/10` dall'app. Quando Granit conferma zero risultati, Chrome chiude la scheda di lavoro e torna all'app con **Nessun risultato**.
@@ -144,28 +154,25 @@ Il manifest del pilot continua a dichiarare `webRequest` soltanto per Tecno Gard
 
 #### Confronto manuale Errezeta Garden per `35061504`
 
-1. Con il pilot `0.4.0`, accedere dal portale nel profilo Chrome dell'estensione. Cercare `35061504` sul sito e aprire i dettagli di ciascuna offerta. [Errezeta Garden](https://errezetagarden.com/)
-2. Tornare all'app, lasciare solo `35061504` nel campo e premere **Cerca Errezeta Garden in Chrome (test)**. Concedere l'accesso per `errezetagarden.com` se richiesto. Lasciare la scheda di lavoro in background e verificare **Metodo: Estensione Chrome** nel risultato.
-3. Eseguire la stessa ricerca con **Cerca offerte**, selezionando solo **Errezeta Garden** e **Adapter deterministico**. In **Gestione accessi**, verificare prima che la sessione Playwright sia valida e appartenga allo stesso account usato nel portale.
+1. Con il pilot `0.6.0`, accedere dal portale nel profilo Chrome dell'estensione. Cercare `35061504` sul sito e aprire i dettagli di ciascuna offerta. [Errezeta Garden](https://errezetagarden.com/)
+2. Tornare all'app, lasciare solo `35061504` nel campo e selezionare **Chrome Extension** e solo **Errezeta Garden**. Premere **Abilita Errezeta Garden** se necessario e poi **Cerca offerte**. Lasciare la scheda di lavoro in background e verificare **Metodo: Chrome Extension** nel risultato.
+3. Eseguire la stessa ricerca con **Cerca offerte**, selezionando solo **Errezeta Garden** e **Playwright**. In **Gestione accessi**, verificare prima che la sessione Playwright sia valida e appartenga allo stesso account usato nel portale.
 4. Affiancare sito, Chrome e Playwright per codice articolo. Confrontare tutte le offerte e varianti, riferimenti, prezzo di listino, prezzo cliente, IVA, disponibilità e confezione. Annotare l'ora e gli eventuali scostamenti. Una quantità di confezione senza base prezzo dichiarata resta **base prezzo non verificata**.
 
 Il riferimento storico del 29 ottobre 2026 è una sola offerta Playwright per `35061504`. La corrispondenza e gli importi della prova attuale dipendono da ciò che il portale mostra per l'account. Durante una prova con sessione scaduta, l'app deve mostrare **Accesso richiesto** e il link **Apri Errezeta Garden**. Per controllare **Nessun risultato** usare una ricerca che il portale conferma vuota dopo l'accesso.
 
 #### Confronto manuale Kramp per `698369` e `35061504`
 
-1. Con il pilot `0.5.0`, accedere a Kramp dal portale nello stesso profilo Chrome dell'estensione. [Kramp Italia](https://www.kramp.com/shop-it/it)
-2. Nell'app inserire `698369` e premere **Cerca Kramp in Chrome (test)**. Concedere l'accesso a `www.kramp.com` se richiesto e lasciare la scheda di lavoro in background. Verificare che **Metodo: Estensione Chrome** compaia nel risultato.
+1. Con il pilot `0.6.0`, accedere a Kramp dal portale nello stesso profilo Chrome dell'estensione. [Kramp Italia](https://www.kramp.com/shop-it/it)
+2. Nell'app inserire `698369` e selezionare **Chrome Extension** e solo **Kramp**. Premere **Abilita Kramp** se necessario e poi **Cerca offerte**. Lasciare la scheda di lavoro in background. Verificare che **Metodo: Chrome Extension** compaia nel risultato.
 3. Eseguire `35061504` con lo stesso pulsante, poi ripetere `698369`. Controllare che il titolo e le schede corrispondano al codice della ricerca corrente. Per `35061504` confrontare il codice articolo e i riferimenti con tutti i suffissi. Le corrispondenze con riferimenti differenti devono restare **Corrispondenza da verificare**.
-4. Affiancare il portale e **Cerca offerte** con solo **Kramp**, **Adapter deterministico** e una sessione Playwright dello stesso account. Per ciascun codice articolo verificare **Lordo**, **Netto**, disponibilità, **Unità** e **Quantità per confezione**. Annotare l'ora e gli eventuali scostamenti. L'IVA e la base prezzo restano da verificare.
+4. Affiancare il portale e **Cerca offerte** con solo **Kramp**, **Playwright** e una sessione Playwright dello stesso account. Per ciascun codice articolo verificare **Lordo**, **Netto**, disponibilità, **Unità** e **Quantità per confezione**. Annotare l'ora e gli eventuali scostamenti. L'IVA e la base prezzo restano da verificare.
 
 Per una verifica ancora incompleta usare **Apri Kramp** nel risultato. In caso di **Accesso bloccato**, terminare la prova dell'estensione e usare il portale manualmente. Il confronto storico Playwright del 30 ottobre riporta tre offerte per `698369` e due per `35061504`. [Checklist e risultati della Fase 5](docs/chrome-extension-progress.md)
 
 ### Adapter agente sperimentale
 
-La UI permette di scegliere tra:
-
-- **Adapter deterministico**: il percorso Playwright verificato esistente; non usa API AI.
-- **Agente AI sperimentale**: Terra (`gpt-6.1-terra`, predefinito) o Astra (`gpt-6-astra`) controlla la ricerca nel browser locale tramite il `ComputerToolset` ufficiale. Dopo la navigazione, prezzi, codici e disponibilità vengono ancora estratti e validati dal parser deterministico.
+Selezionando **Agente AI**, Terra (`gpt-6.1-terra`, predefinito) o Astra (`gpt-6-astra`) controlla la ricerca nel browser locale tramite il `ComputerToolset` ufficiale. Dopo la navigazione, prezzi, codici e disponibilità vengono ancora estratti e validati dal parser deterministico.
 
 Per provarlo, copiare `.env.example` in `.env.local`, inserire la propria chiave API e riavviare `npm run dev`:
 
@@ -175,13 +182,13 @@ cp .env.example .env.local
 
 Inserire la chiave direttamente nel file locale, mai in chat, codice sorgente o output condiviso. `.env.local` è escluso da Git. L'accesso a ChatGPT o Codex non include automaticamente credito o autorizzazioni API; il progetto OpenAI deve poter usare il modello selezionato.
 
-Durante la ricerca agente, screenshot del browser contenenti prezzi e altri dati visibili dell'account vengono inviati all'API OpenAI. Le richieste usano `store: false`; l'app non salva né registra screenshot e non permette al modello di compilare campi di login. L'agente è limitato al dominio Tecno Garden e non può aprire carrello, lista desideri, account o ordini. Una richiesta di conferma di sicurezza interrompe il lavoro invece di essere approvata automaticamente.
+Durante la ricerca agente, screenshot del browser contenenti prezzi e altri dati visibili dell'account vengono inviati all'API OpenAI. Le richieste usano `store: false`; l'app non salva né registra screenshot e non permette al modello di compilare campi di login. L'agente è limitato al dominio del fornitore selezionato e non può aprire carrello, lista desideri, account o ordini. Una richiesta di conferma di sicurezza interrompe il lavoro invece di essere approvata automaticamente.
 
 La UI mostra durata totale e tempi delle singole fasi (avvio browser, verifica sessione, ricerca/navigazione e dettagli prodotto). Per l'agente mostra inoltre modello, numero di chiamate API e token. Non calcola un costo monetario perché prezzi e condizioni API possono cambiare. Ogni prova API può generare costi.
 
 Gli endpoint `POST /api/search` e `POST /api/batch-search` accettano solo JSON, verificano l'origine locale, validano i codici e permettono un solo lavoro attivo nel processo. Il batch espone stato via `GET /api/batch-search` e annullamento via `DELETE`; job e lock sono intenzionalmente in memoria, adatti solo a questo prototipo locale a processo singolo, non a più istanze o alla produzione.
 
-I fornitori selezionati vengono interrogati in parallelo, ciascuno nel proprio browser context isolato. All'interno di un fornitore vengono aperte al massimo tre pagine dettaglio contemporaneamente. Nel percorso deterministico Tecno Garden blocca immagini, font e media nel browser di automazione; Errezeta conserva le risorse richieste dal suo storefront perché l'intercettazione ne impediva l'inizializzazione affidabile. Le immagini mostrate nella UI sono caricate separatamente dal browser dell'utente.
+Con Playwright e Agente AI i fornitori selezionati vengono interrogati in parallelo, ciascuno nel proprio browser context isolato. All'interno di un fornitore vengono aperte al massimo tre pagine dettaglio contemporaneamente. Nel percorso deterministico Tecno Garden blocca immagini, font e media nel browser di automazione; Errezeta conserva le risorse richieste dal suo storefront perché l'intercettazione ne impediva l'inizializzazione affidabile. Le immagini mostrate nella UI sono caricate separatamente dal browser dell'utente.
 
 ## Verifiche di sviluppo
 
@@ -193,7 +200,10 @@ npm run build
 npm run extension:check
 npm run extension:test
 npm run extension:build
+npm run test:search:offline
 ```
+
+La prova `npm run test:search:offline` richiede entrambe le build e Chromium. Usa la pagina statica compilata, API intercettate e pagine fornitore sintetiche. [Confronto manuale e limiti della Fase 6](docs/chrome-extension-progress.md#phase-6--unified-execution-interface-2026-12-28)
 
 I test coprono normalizzazione dei prezzi italiani, preservazione dei codici, natura del prodotto, tipo di corrispondenza, incertezza della base prezzo delle confezioni e classificazione prudente degli esiti di ricerca. Non simulano il sito remoto.
 
@@ -221,7 +231,7 @@ Ogni risultato API include inoltre una diagnostica strutturata e sicura composta
 
 ## Limiti intenzionali
 
-- Tecno Garden, Errezeta Garden e Kramp, una persona e fino a 10 codici per ricerca multipla.
+- Uso locale per una persona. Fino a 10 codici con Playwright. Granit è disponibile solo con Chrome Extension.
 - Nessun database, coda, worker separato, cloud, ordine o modifica del carrello.
 - Nessuna persistenza dei risultati.
 - Le immagini restano sui domini autorizzati dei fornitori e sono caricate direttamente dal browser, senza copiarle nel progetto; possono quindi non essere disponibili se il fornitore le rimuove o ne blocca il caricamento.

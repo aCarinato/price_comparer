@@ -14,6 +14,7 @@
     "login:granit": "node scripts/login-granit.mjs",
     "login:errezeta": "node scripts/login-errezeta.mjs",
     "test:kramp-login": "node scripts/test-kramp-login.mjs",
+    "test:search:offline": "node --import tsx scripts/test-unified-search.mjs",
     "test:kramp:offline": "node --import tsx scripts/test-playwright-kramp.mjs",
     "playwright:install": "playwright install chromium",
     "extension:dev": "npm --prefix extension run dev",

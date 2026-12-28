@@ -1,18 +1,16 @@
 "use client";
 
 import Image from "next/image";
-import { FormEvent, useCallback, useEffect, useRef, useState } from "react";
-import {
-  searchErrezetaInChrome, searchGranitInChrome, searchKrampInChrome, searchTecnoGardenInChrome,
-  supportsErrezetaLookup, supportsGranitLookup, supportsKrampLookup, supportsTecnoGardenLookup, type ExtensionConnectionResult,
-} from "@/lib/extension/client";
-import { ERREZETA_BASE_URL } from "@/lib/suppliers/errezeta-site";
-import { KRAMP_SHOP_URL } from "@/lib/suppliers/kramp-site";
-import { GRANIT_BASE_URL, granitProductUrl } from "@/lib/suppliers/granit-site";
-import { isValidPartNumber, MAX_BATCH_CODES, parsePartNumberLines } from "@/lib/search-input";
-import { TECNO_GARDEN_BASE_URL } from "@/lib/suppliers/tecnogarden-site";
-import type { AgentModel, BatchSearchJob, DisplaySupplierLookupResult, LookupDiagnosticCode, LookupMethod, LookupPhaseName, MatchKind, Offer, SearchResponse, SupplierId } from "@/lib/suppliers/types";
-import ExtensionConnectionIndicator from "./extension-connection-indicator";
+import { FormEvent, useEffect, useRef, useState } from "react";
+import { atLeastVersion, COMPARISON_VERSION, LOCAL_SUPPLIERS, METHOD_IDS, METHODS, SUPPLIER_IDS, SUPPLIERS, supplierAvailability, type ExecutionMethod } from "@/lib/providers/capabilities";
+import { getLocalSessions, updateLocalSession } from "@/lib/providers/local-sessions";
+import { cancelBatch, executeSearch, getBatch, searchIssue } from "@/lib/providers/search";
+import { confirmedEmpty, permissionDenied, resultHeading } from "@/lib/providers/outcomes";
+import { granitProductUrl } from "@/lib/suppliers/granit-site";
+import { MAX_BATCH_CODES, parsePartNumberLines } from "@/lib/search-input";
+import type { SupplierLoginPublicState as SupplierLoginState, SupplierLoginStatus } from "@/lib/suppliers/login-manager";
+import type { AgentModel, BatchSearchJob, DisplaySupplierLookupResult, LookupDiagnosticCode, LookupPhaseName, MatchKind, Offer, ResultSupplierId, SearchResponse, SupplierId } from "@/lib/suppliers/types";
+import ExtensionConnectionIndicator, { useChromeAccess } from "./extension-connection-indicator";
 import styles from "./page.module.css";
 
 const STATUS_LABELS: Record<DisplaySupplierLookupResult["status"], string> = {
@@ -54,6 +52,9 @@ const DIAGNOSTIC_LABELS: Record<LookupDiagnosticCode, string> = {
   product_extraction_partial: "Estrazione prodotti parziale",
   product_extraction_failed: "Estrazione prodotti non riuscita",
   browser_unavailable: "Browser locale non disponibile",
+  unexpected_lookup_error: "Errore imprevisto del fornitore",
+  extension_unavailable: "Estensione Chrome disconnessa",
+  extension_invalid_reply: "Risposta dell’estensione non valida",
   extension_permission_denied: "Permesso Chrome non concesso",
   extension_access_unverified: "Accesso Chrome non verificato",
   extension_tab_closed: "Scheda Chrome chiusa",
@@ -62,44 +63,11 @@ const DIAGNOSTIC_LABELS: Record<LookupDiagnosticCode, string> = {
   lookup_timeout: "Limite di tempo raggiunto",
 };
 
-type SupplierLoginStatus =
-  | "idle"
-  | "opening_browser"
-  | "waiting_for_login"
-  | "verifying"
-  | "success"
-  | "error";
-
-interface SupplierLoginState {
-  supplier: SupplierId;
-  status: SupplierLoginStatus;
-  configured: boolean;
-  validity: "unknown" | "checking" | "valid" | "expired";
-  message: string;
-  lastVerifiedAt?: string;
-}
-
-type ChromeSupplier = "tecnogarden" | "granit" | "errezeta" | "kramp";
-
 const LOGIN_ACTIVE_STATUSES = new Set<SupplierLoginStatus>([
   "opening_browser",
   "waiting_for_login",
   "verifying",
 ]);
-
-const SUPPLIER_NAMES: Record<SupplierId, string> = {
-  tecnogarden: "Tecno Garden",
-  errezeta: "Errezeta Garden",
-  kramp: "Kramp",
-};
-
-const SUPPLIERS = ["tecnogarden", "errezeta", "kramp"] as const satisfies readonly SupplierId[];
-const CHROME_SUPPLIER_LINKS: Partial<Record<DisplaySupplierLookupResult["supplier"], { name: string; url: string }>> = {
-  granit: { name: "Granit", url: GRANIT_BASE_URL },
-  tecnogarden: { name: "Tecno Garden", url: TECNO_GARDEN_BASE_URL },
-  errezeta: { name: "Errezeta Garden", url: ERREZETA_BASE_URL },
-  kramp: { name: "Kramp", url: KRAMP_SHOP_URL },
-};
 
 function OfferImage({ offer }: { offer: Offer }) {
   const [failed, setFailed] = useState(false);
@@ -165,17 +133,15 @@ function OfferCard({ offer }: { offer: Offer }) {
 
 function SupplierResultBlock({ supplierResult }: { supplierResult: DisplaySupplierLookupResult }) {
   const chromeLookup = supplierResult.run?.method === "chrome_extension";
-  const manualSupplier = CHROME_SUPPLIER_LINKS[supplierResult.supplier];
-  const showManualLink = chromeLookup && manualSupplier && (
-    supplierResult.status === "login_required" || supplierResult.status === "access_unverified" ||
-    supplierResult.status === "access_blocked" ||
-    ((supplierResult.supplier === "granit" || supplierResult.supplier === "errezeta" || supplierResult.supplier === "kramp") &&
-      ["navigation_error", "extraction_error"].includes(supplierResult.status))
-  );
+  const manualSupplier = SUPPLIERS[supplierResult.supplier];
+  const showManualLink = chromeLookup && ["login_required", "access_unverified", "access_blocked",
+    "navigation_error", "extraction_error"].includes(supplierResult.status);
+  const label = permissionDenied(supplierResult) ? "Permesso Chrome richiesto"
+    : supplierResult.status === "no_matches" && !confirmedEmpty(supplierResult) ? "Nessuna offerta pertinente verificata" : STATUS_LABELS[supplierResult.status];
   return (
     <div>
       <div className={`${styles.supplierStatus} ${styles[supplierResult.status]}`}>
-        <strong>{supplierResult.supplierName}: {STATUS_LABELS[supplierResult.status]}</strong>
+        <strong>{supplierResult.supplierName}: {label}</strong>
         {supplierResult.message && <span>{supplierResult.message}</span>}
         {showManualLink && (
           <a href={manualSupplier.url} target="_blank" rel="noreferrer">Apri {manualSupplier.name}</a>
@@ -183,7 +149,7 @@ function SupplierResultBlock({ supplierResult }: { supplierResult: DisplaySuppli
       </div>
       {supplierResult.run && (
         <div className={styles.runMetadata}>
-          <span>Metodo: {chromeLookup ? "Estensione Chrome" : supplierResult.run.method === "agent" ? "Agente AI" : "Deterministico"}</span>
+          <span>Metodo: {METHODS[supplierResult.run.method].label}</span>
           {supplierResult.run.model && <span>Modello: {supplierResult.run.model}</span>}
           <span>Tempo: {(supplierResult.run.durationMs / 1000).toFixed(1)} s</span>
           {supplierResult.run.method === "agent" && <span>Chiamate API: {supplierResult.run.apiCalls ?? 0}</span>}
@@ -208,19 +174,9 @@ function SupplierResultBlock({ supplierResult }: { supplierResult: DisplaySuppli
 }
 
 function SearchResponseBlock({ response, showHeader = true }: { response: SearchResponse; showHeader?: boolean }) {
-  const offerCount = response.results.reduce((total, item) => total + item.offers.length, 0);
-  const [firstResult] = response.results;
-  const chromeShop = (firstResult?.supplier === "errezeta" || firstResult?.supplier === "kramp") &&
-    firstResult.run?.method === "chrome_extension";
-  const singleKramp = response.results.length === 1 && firstResult?.supplier === "kramp";
-  const stopped = offerCount === 0 && firstResult?.status !== "no_matches" &&
-    (firstResult?.supplier === "granit" || chromeShop || singleKramp);
-  const heading = stopped
-    ? `Ricerca ${firstResult.supplier === "granit" ? "Granit" : firstResult.supplierName} interrotta`
-    : offerCount === 1 ? "1 offerta trovata" : `${offerCount} offerte trovate`;
+  const heading = resultHeading(response.results);
   return (
     <section className={showHeader ? styles.results : styles.batchTabContent} aria-live="polite">
-    <>
       {showHeader && (
         <div className={styles.resultsHeader}>
           <div><p className={styles.eyebrow}>Risultati per “{response.query}”</p><h2>{heading}</h2></div>
@@ -230,7 +186,6 @@ function SearchResponseBlock({ response, showHeader = true }: { response: Search
       {response.results.map((supplierResult) => (
         <SupplierResultBlock key={supplierResult.supplier} supplierResult={supplierResult} />
       ))}
-    </>
     </section>
   );
 }
@@ -262,7 +217,6 @@ function BatchResultsTabs({ job }: { job: BatchSearchJob }) {
       <div className={styles.batchTabs} role="tablist" aria-label="Risultati per codice prodotto">
         {job.responses.map((item, index) => {
           const selected = index === activeIndex;
-          const offerCount = item.results.reduce((total, result) => total + result.offers.length, 0);
           return (
             <button
               key={item.query}
@@ -291,7 +245,7 @@ function BatchResultsTabs({ job }: { job: BatchSearchJob }) {
               }}
             >
               <span>{item.query}</span>
-              <small>{offerCount === 1 ? "1 offerta" : `${offerCount} offerte`}</small>
+              <small>{resultHeading(item.results)}</small>
             </button>
           );
         })}
@@ -314,420 +268,188 @@ export default function SearchClient() {
   const [batchJob, setBatchJob] = useState<BatchSearchJob>();
   const [error, setError] = useState<string>();
   const [loading, setLoading] = useState(false);
-  const [method, setMethod] = useState<LookupMethod>("deterministic");
+  const [method, setMethod] = useState<ExecutionMethod>("deterministic");
   const [agentModel, setAgentModel] = useState<AgentModel>("gpt-6.1-terra");
-  const [suppliers, setSuppliers] = useState<SupplierId[]>(["tecnogarden", "errezeta", "kramp"]);
+  const [selected, setSelected] = useState<ResultSupplierId[]>(LOCAL_SUPPLIERS);
   const [loginStates, setLoginStates] = useState<SupplierLoginState[]>([]);
   const [loginError, setLoginError] = useState<string>();
   const [loginRequest, setLoginRequest] = useState<SupplierId>();
-  const [chromeConnection, setChromeConnection] = useState<ExtensionConnectionResult>();
-  const [chromeLoading, setChromeLoading] = useState<ChromeSupplier>();
-  const chromeLookupInProgress = useRef(false);
+  const isChrome = METHODS[method].authentication === "chrome";
+  const chrome = useChromeAccess(isChrome);
+  const [enabling, setEnabling] = useState<ResultSupplierId>();
+  const [progress, setProgress] = useState<{ supplier: ResultSupplierId; completed: DisplaySupplierLookupResult[] }>();
+  const running = useRef<string | null>(null);
+  const busy = loading || Boolean(enabling) || Boolean(loginRequest);
 
-  const refreshLoginStates = useCallback(async () => {
-    try {
-      const response = await fetch("/api/auth-sessions", { cache: "no-store" });
-      const body = await response.json() as { suppliers?: SupplierLoginState[]; error?: string };
-      if (!response.ok || !body.suppliers) throw new Error(body.error || "Stato accessi non disponibile.");
-      setLoginStates(body.suppliers);
-      setLoginError(undefined);
-    } catch (caught) {
-      setLoginError(caught instanceof Error ? caught.message : "Stato accessi non disponibile.");
+  useEffect(() => {
+    if (isChrome || loading || loginRequest) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    let timer: number;
+    async function refresh() {
+      try {
+        const states = await getLocalSessions(signal);
+        if (signal.aborted) return;
+        setLoginStates(states);
+        setLoginError(undefined);
+      } catch (caught) {
+        if (signal.aborted) return;
+        setLoginError(caught instanceof Error ? caught.message : "Stato accessi non disponibile.");
+      }
+      timer = window.setTimeout(refresh, 2_000);
     }
-  }, []);
-
-  useEffect(() => {
-    const initial = window.setTimeout(() => void refreshLoginStates(), 0);
-    const interval = window.setInterval(() => void refreshLoginStates(), 2_000);
+    timer = window.setTimeout(refresh, 0);
     return () => {
-      window.clearTimeout(initial);
-      window.clearInterval(interval);
+      controller.abort();
+      window.clearTimeout(timer);
     };
-  }, [refreshLoginStates]);
+  }, [isChrome, loading, loginRequest]);
 
+  const batchId = batchJob?.id;
+  const batchStatus = batchJob?.status;
   useEffect(() => {
-    if (!batchJob || !["running", "cancelling"].includes(batchJob.status)) return;
+    if (!batchId || (batchStatus !== "running" && batchStatus !== "cancelling")) return;
     let stopped = false;
-    let timer: number | undefined;
+    let timer: number;
     const poll = async () => {
       try {
-        const result = await fetch(`/api/batch-search?id=${encodeURIComponent(batchJob.id)}`, {
-          cache: "no-store",
-        });
-        const body = await result.json() as { job?: BatchSearchJob; error?: string };
-        if (!result.ok || !body.job) throw new Error(body.error || "Stato del batch non disponibile.");
+        const job = await getBatch(batchId);
         if (stopped) return;
-        setBatchJob(body.job);
-        if (["completed", "cancelled", "error"].includes(body.job.status)) {
-          setLoading(false);
-          void refreshLoginStates();
+        setBatchJob(job);
+        if (job.status === "running" || job.status === "cancelling") {
+          timer = window.setTimeout(poll, 1_000);
           return;
         }
-        timer = window.setTimeout(() => void poll(), 1_000);
       } catch (caught) {
         if (stopped) return;
         setError(caught instanceof Error ? caught.message : "Stato del batch non disponibile.");
-        setLoading(false);
+        setBatchJob(current => current && { ...current, status: "error" });
       }
+      running.current = null;
+      setLoading(false);
     };
-    timer = window.setTimeout(() => void poll(), 600);
+    timer = window.setTimeout(poll, 600);
     return () => {
       stopped = true;
-      if (timer !== undefined) window.clearTimeout(timer);
+      window.clearTimeout(timer);
     };
-  }, [batchJob, refreshLoginStates]);
+  }, [batchId, batchStatus]);
 
-  async function startLogin(supplier: SupplierId) {
+  async function manageLogin(supplier: SupplierId, action: "POST" | "PUT" | "DELETE") {
     setLoginError(undefined);
     setLoginRequest(supplier);
     try {
-      const response = await fetch("/api/auth-sessions", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ supplier }),
-      });
-      const body = await response.json() as { suppliers?: SupplierLoginState[]; error?: string };
-      if (!response.ok) throw new Error(body.error || "Impossibile aprire la procedura di accesso.");
-      if (body.suppliers) setLoginStates(body.suppliers);
+      setLoginStates(await updateLocalSession(supplier, action));
     } catch (caught) {
-      setLoginError(caught instanceof Error ? caught.message : "Impossibile aprire la procedura di accesso.");
+      setLoginError(caught instanceof Error ? caught.message : "Stato accessi non disponibile.");
     } finally {
       setLoginRequest(undefined);
     }
   }
 
-  async function verifySession(supplier: SupplierId) {
-    setLoginError(undefined);
-    setLoginRequest(supplier);
-    try {
-      const response = await fetch("/api/auth-sessions", {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ supplier }),
-      });
-      const body = await response.json() as { suppliers?: SupplierLoginState[]; error?: string };
-      if (!response.ok) throw new Error(body.error || "Impossibile verificare la sessione.");
-      if (body.suppliers) setLoginStates(body.suppliers);
-    } catch (caught) {
-      setLoginError(caught instanceof Error ? caught.message : "Impossibile verificare la sessione.");
-    } finally {
-      setLoginRequest(undefined);
-    }
-  }
-
-  async function cancelLogin() {
-    setLoginError(undefined);
-    try {
-      const response = await fetch("/api/auth-sessions", { method: "DELETE" });
-      const body = await response.json() as { suppliers?: SupplierLoginState[]; error?: string };
-      if (!response.ok) throw new Error(body.error || "Impossibile annullare la procedura.");
-      if (body.suppliers) setLoginStates(body.suppliers);
-    } catch (caught) {
-      setLoginError(caught instanceof Error ? caught.message : "Impossibile annullare la procedura.");
-    }
-  }
-
-  function loginState(supplier: SupplierId): SupplierLoginState | undefined {
+  function loginState(supplier: ResultSupplierId): SupplierLoginState | undefined {
     return loginStates.find((item) => item.supplier === supplier);
   }
 
-  function toggleSupplier(supplier: SupplierId) {
-    setSuppliers((current) =>
-      current.includes(supplier)
-        ? current.filter((item) => item !== supplier)
-        : [...current, supplier],
-    );
+  function toggleSupplier(supplier: ResultSupplierId) {
+    setSelected(current => current.includes(supplier)
+      ? current.filter(item => item !== supplier) : [...current, supplier]);
+    setError(undefined);
+  }
+
+  const partNumbers = parsePartNumberLines(partNumber);
+  const loginOpen = !isChrome && loginStates.some(item => LOGIN_ACTIVE_STATUSES.has(item.status));
+  const loginActive = loginOpen || (!isChrome && loginStates.some(item => item.validity === "checking"));
+  // Keep the user's choices across method changes. Only checked, available suppliers run.
+  const suppliers = SUPPLIER_IDS.filter(id => selected.includes(id) && !supplierAvailability(id, method, chrome.version));
+  const input = { method, suppliers, partNumbers, agentModel, extensionVersion: chrome.version };
+  const canEnableSites = isChrome && chrome.version && atLeastVersion(chrome.version, COMPARISON_VERSION);
+  const needsPermission = canEnableSites && suppliers.some(id => !chrome.permissions[id]);
+  const issue = searchIssue(input);
+  const blocked = busy || loginActive || Boolean(issue) || Boolean(needsPermission);
+
+  async function enableSupplier(supplier: ResultSupplierId) {
+    if (busy || running.current) return;
+    setError(undefined);
+    setEnabling(supplier);
+    try {
+      if (!await chrome.enable(supplier)) setError(`Permesso non concesso per ${SUPPLIERS[supplier].name}. Riprova o deseleziona il fornitore.`);
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Verifica dei permessi non riuscita.");
+      chrome.refresh();
+    } finally {
+      setEnabling(undefined);
+    }
   }
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (loading || chromeLookupInProgress.current) return;
-    const partNumbers = parsePartNumberLines(partNumber);
+    if (blocked || running.current) return;
+    running.current = "submitting";
+    setLoading(true);
     setError(undefined);
     setResponse(undefined);
     setBatchJob(undefined);
-    if (partNumbers.length === 0) {
-      setError("Inserisci almeno un codice prodotto.");
-      return;
-    }
-    if (partNumbers.length > MAX_BATCH_CODES) {
-      setError(`Puoi cercare al massimo ${MAX_BATCH_CODES} codici per volta.`);
-      return;
-    }
-    if (partNumbers.length > 1 && method === "agent") {
-      setError("La ricerca multipla è disponibile soltanto con l'adapter deterministico.");
-      return;
-    }
-    setLoading(true);
     try {
-      if (partNumbers.length > 1) {
-        const result = await fetch("/api/batch-search", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ partNumbers, suppliers }),
-        });
-        const body = await result.json() as { job?: BatchSearchJob; error?: string };
-        if (!result.ok || !body.job) throw new Error(body.error || "Impossibile avviare il batch.");
-        setBatchJob(body.job);
-        return;
+      const result = await executeSearch(input, (supplier, completed) => setProgress({ supplier, completed }));
+      if ("id" in result) {
+        setBatchJob(result);
+        if (result.status === "running" || result.status === "cancelling") {
+          running.current = result.id;
+          return;
+        }
+      } else {
+        setResponse(result);
+        if (isChrome && result.results.some(item => permissionDenied(item) ||
+            item.diagnostics?.some(diagnostic => ["extension_unavailable", "extension_invalid_reply"].includes(diagnostic.code)))) {
+          chrome.refresh();
+        }
       }
-      const result = await fetch("/api/search", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ partNumber: partNumbers[0], suppliers, method, agentModel }),
-      });
-      const body = (await result.json()) as SearchResponse | { error?: string };
-      if (!result.ok) throw new Error("error" in body && body.error ? body.error : "La ricerca non è riuscita.");
-      setResponse(body as SearchResponse);
-      void refreshLoginStates();
-      setLoading(false);
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "La ricerca non è riuscita.");
-      setLoading(false);
+      if (isChrome) chrome.refresh();
     }
+    running.current = null;
+    setProgress(undefined);
+    setLoading(false);
   }
 
-  async function cancelBatch() {
+  async function requestCancellation() {
     if (!batchJob || batchJob.status !== "running") return;
+    const id = batchJob.id;
     try {
-      const result = await fetch(`/api/batch-search?id=${encodeURIComponent(batchJob.id)}`, {
-        method: "DELETE",
-      });
-      const body = await result.json() as { job?: BatchSearchJob; error?: string };
-      if (!result.ok || !body.job) throw new Error(body.error || "Impossibile annullare il batch.");
-      setBatchJob(body.job);
+      const job = await cancelBatch(id);
+      setBatchJob(current => current?.id === id && current.status === "running" ? job : current);
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Impossibile annullare il batch.");
-    }
-  }
-
-  const partNumbers = parsePartNumberLines(partNumber);
-  const loginActive = loginStates.some(
-    (item) => LOGIN_ACTIVE_STATUSES.has(item.status) || item.validity === "checking",
-  );
-  const chromeCode = partNumbers.length === 1 && isValidPartNumber(partNumbers[0]) ? partNumbers[0] : undefined;
-  const tecnoChromeReady = chromeConnection?.status === "connected" && supportsTecnoGardenLookup(chromeConnection.extensionVersion);
-  const granitChromeReady = chromeConnection?.status === "connected" && supportsGranitLookup(chromeConnection.extensionVersion);
-  const errezetaChromeReady = chromeConnection?.status === "connected" && supportsErrezetaLookup(chromeConnection.extensionVersion);
-  const krampChromeReady = chromeConnection?.status === "connected" && supportsKrampLookup(chromeConnection.extensionVersion);
-  const granitForeground = chromeConnection?.status === "connected" && supportsGranitLookup(chromeConnection.extensionVersion, true);
-
-  async function handleChromeLookup(supplier: ChromeSupplier) {
-    const ready = { tecnogarden: tecnoChromeReady, granit: granitChromeReady, errezeta: errezetaChromeReady, kramp: krampChromeReady }[supplier];
-    if (!chromeCode || !ready || loading || loginActive || loginRequest || chromeLookupInProgress.current) return;
-    chromeLookupInProgress.current = true;
-    setChromeLoading(supplier);
-    setLoading(true);
-    setError(undefined);
-    setResponse(undefined);
-    setBatchJob(undefined);
-    try {
-      const lookup = {
-        tecnogarden: searchTecnoGardenInChrome,
-        granit: (code: string) => searchGranitInChrome(code, granitForeground),
-        errezeta: searchErrezetaInChrome,
-        kramp: searchKrampInChrome,
-      }[supplier];
-      setResponse(await lookup(chromeCode));
-    } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Impossibile completare la ricerca in Chrome.");
-    } finally {
-      chromeLookupInProgress.current = false;
-      setChromeLoading(undefined);
-      setLoading(false);
+      if (running.current === id) setError(caught instanceof Error ? caught.message : "Impossibile annullare il batch.");
     }
   }
 
   return (
     <>
-      <ExtensionConnectionIndicator onResult={process.env.NODE_ENV === "development" ? setChromeConnection : undefined} />
-      <section className={styles.accessPanel} aria-labelledby="access-title">
-        <div className={styles.panelHeader}>
-          <div><p className={styles.eyebrow}>Sessioni fornitori</p><h2 id="access-title">Gestione accessi</h2></div>
-          <span className={styles.localPill}>Credenziali solo nel sito</span>
-        </div>
-        <p className={styles.accessIntro}>Lo stato viene verificato automaticamente. Apri il browser di accesso solo quando la sessione risulta scaduta; le credenziali restano sempre nel portale del fornitore.</p>
-        <div className={styles.accessGrid}>
-          {SUPPLIERS.map((supplier) => {
-            const state = loginState(supplier);
-            const active = state ? LOGIN_ACTIVE_STATUSES.has(state.status) : false;
-            const checking = state?.validity === "checking";
-            const verifiedTime = state?.lastVerifiedAt
-              ? new Intl.DateTimeFormat("it-IT", { hour: "2-digit", minute: "2-digit" }).format(new Date(state.lastVerifiedAt))
-              : undefined;
-            const statusLabel = active
-              ? state?.message
-              : checking
-                ? "Verifica della sessione in corso…"
-                : state?.validity === "valid"
-                  ? `Accesso attivo${verifiedTime ? ` · verificato alle ${verifiedTime}` : ""}.`
-                  : state?.validity === "expired"
-                    ? "Sessione scaduta. Accedi di nuovo."
-                    : state?.status === "error"
-                      ? state.message
-                      : state?.configured
-                        ? state.message === "Nessuna procedura di accesso in corso."
-                          ? "Sessione salvata, validità da verificare."
-                          : state.message
-                        : "Accesso non ancora configurato.";
-            const statusTone = state?.validity === "valid"
-              ? styles.accessStatusValid
-              : state?.validity === "expired" || state?.status === "error"
-                ? styles.accessStatusError
-                : "";
-            const actionLabel = active
-              ? "Annulla"
-              : checking
-                ? "Verifica in corso…"
-                : !state?.configured || state.validity === "expired"
-                  ? state?.configured ? "Accedi di nuovo" : "Configura accesso"
-                  : state.validity === "valid" ? "Verifica ora" : "Verifica sessione";
-            return (
-              <article className={styles.accessCard} key={supplier}>
-                <div>
-                  <strong>{SUPPLIER_NAMES[supplier]}</strong>
-                  <span className={`${styles.accessStatus} ${statusTone}`} role="status">
-                    {(active || checking) && <span className={styles.spinner} aria-hidden="true" />}
-                    {!active && !checking && <span className={styles.statusDot} aria-hidden="true" />}
-                    {statusLabel}
-                  </span>
-                </div>
-                <div className={styles.accessActions}>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      if (active) void cancelLogin();
-                      else if (!state?.configured || state.validity === "expired") void startLogin(supplier);
-                      else void verifySession(supplier);
-                    }}
-                    disabled={
-                      loading ||
-                      checking ||
-                      Boolean(loginRequest) ||
-                      (loginActive && !active)
-                    }
-                  >
-                    {actionLabel}
-                  </button>
-                  {state?.configured && state.validity === "unknown" && !active && !checking && (
-                    <button
-                      type="button"
-                      className={styles.accessSecondaryAction}
-                      onClick={() => void startLogin(supplier)}
-                      disabled={loading || Boolean(loginRequest) || loginActive}
-                    >
-                      Accedi di nuovo
-                    </button>
-                  )}
-                </div>
-              </article>
-            );
-          })}
-        </div>
-        {loginError && <div className={`${styles.notice} ${styles.error}`} role="alert">{loginError}</div>}
-      </section>
-
+      <ExtensionConnectionIndicator connection={chrome.connection} refresh={chrome.refresh} disabled={busy} />
       <section className={styles.searchPanel} aria-labelledby="search-title">
         <div className={styles.panelHeader}>
-          <div><p className={styles.eyebrow}>Ricerca singola o multipla</p><h2 id="search-title">Cerca uno o più ricambi</h2></div>
+          <div><p className={styles.eyebrow}>Confronto fornitori</p><h2 id="search-title">Cerca ricambi</h2></div>
           <span className={styles.localPill}>Solo locale</span>
         </div>
         <form onSubmit={handleSubmit} className={styles.form}>
-          <label htmlFor="part-number">Codici produttore</label>
-          <div className={styles.searchRow}>
-            <textarea
-              id="part-number"
-              name="partNumber"
-              value={partNumber}
-              onChange={(event) => {
-                const value = event.target.value;
-                setPartNumber(value);
-                if (parsePartNumberLines(value).length > 1) setMethod("deterministic");
-              }}
-              placeholder={"Un codice per riga\nEs. 698369\n35061504"}
-              maxLength={650}
-              rows={4}
-              autoComplete="off"
-              required
-              disabled={loading}
-            />
-            <button type="submit" disabled={loading || loginActive || !partNumber.trim() || suppliers.length === 0}>
-              {loading
-                ? partNumbers.length > 1 ? "Batch in corso…" : "Ricerca in corso…"
-                : partNumbers.length > 1 ? `Cerca ${partNumbers.length} codici` : "Cerca offerte"}
-            </button>
-          </div>
-          <p className={styles.inputHint}>Un codice per riga, massimo {MAX_BATCH_CODES}. I duplicati identici vengono cercati una sola volta.</p>
-          {process.env.NODE_ENV === "development" && (
-            <div className={styles.chromeTest}>
-              <button
-                type="button"
-                onClick={() => void handleChromeLookup("tecnogarden")}
-                disabled={!chromeCode || !tecnoChromeReady || loading || loginActive || Boolean(loginRequest)}
-              >
-                Cerca Tecno Garden in Chrome (test)
-              </button>
-              <button
-                type="button"
-                onClick={() => void handleChromeLookup("errezeta")}
-                disabled={!chromeCode || !errezetaChromeReady || loading || loginActive || Boolean(loginRequest)}
-              >
-                Cerca Errezeta Garden in Chrome (test)
-              </button>
-              <button
-                type="button"
-                onClick={() => void handleChromeLookup("kramp")}
-                disabled={!chromeCode || !krampChromeReady || loading || loginActive || Boolean(loginRequest)}
-              >
-                Cerca Kramp in Chrome (test)
-              </button>
-              <button
-                type="button"
-                onClick={() => void handleChromeLookup("granit")}
-                disabled={!chromeCode || !granitChromeReady || loading || loginActive || Boolean(loginRequest)}
-              >
-                {granitForeground ? "Verifica Granit in scheda visibile (test)" : "Verifica Granit in Chrome (test)"}
-              </button>
-              <span>{granitForeground
-                ? "Lascia Granit in primo piano durante la verifica. Se mancano i prezzi, la scheda resta aperta."
-                : granitChromeReady
-                  ? "Un solo codice, con la sessione del tuo profilo Chrome."
-                  : "Tecno Garden richiede almeno la versione 0.2.0. Granit richiede la 0.3.1."}
-                {!errezetaChromeReady && " Errezeta Garden richiede almeno la versione 0.4.0."}
-                {!krampChromeReady && " Kramp richiede almeno la versione 0.5.0."}</span>
-            </div>
-          )}
-          <fieldset>
-            <legend>Fornitori</legend>
-            <div className={styles.supplierGrid}>
-              <label className={styles.checkbox}>
-                <input type="checkbox" checked={suppliers.includes("tecnogarden")} onChange={() => toggleSupplier("tecnogarden")} disabled={loading} />
-                <span><strong>Tecno Garden</strong><small>{loginState("tecnogarden")?.validity === "valid" ? "Accesso attivo" : loginState("tecnogarden")?.validity === "expired" ? "Sessione scaduta" : "Stato accesso da verificare"}</small></span>
-              </label>
-              <label className={styles.checkbox}>
-                <input type="checkbox" checked={suppliers.includes("errezeta")} onChange={() => toggleSupplier("errezeta")} disabled={loading} />
-                <span><strong>Errezeta Garden</strong><small>{loginState("errezeta")?.validity === "valid" ? "Accesso attivo" : loginState("errezeta")?.validity === "expired" ? "Sessione scaduta" : "Stato accesso da verificare"}</small></span>
-              </label>
-              <label className={styles.checkbox}>
-                <input type="checkbox" checked={suppliers.includes("kramp")} onChange={() => toggleSupplier("kramp")} disabled={loading || method === "agent"} />
-                <span><strong>Kramp</strong><small>{method === "agent" ? "Solo adapter deterministico" : loginState("kramp")?.validity === "valid" ? "Accesso attivo" : loginState("kramp")?.validity === "expired" ? "Sessione scaduta" : "Stato accesso da verificare"}</small></span>
-              </label>
-            </div>
-          </fieldset>
           <fieldset>
             <legend>Metodo di ricerca</legend>
             <div className={styles.methodGrid}>
-              <label className={`${styles.methodCard} ${method === "deterministic" ? styles.methodSelected : ""}`}>
-                <input type="radio" name="method" value="deterministic" checked={method === "deterministic"} onChange={() => setMethod("deterministic")} disabled={loading} />
-                <span><strong>Adapter deterministico</strong><small>Playwright e selettori verificati; percorso predefinito.</small></span>
-              </label>
-              <label className={`${styles.methodCard} ${method === "agent" ? styles.methodSelected : ""}`}>
-                <input type="radio" name="method" value="agent" checked={method === "agent"} onChange={() => {
-                  setMethod("agent");
-                  setSuppliers((current) => current.filter((supplier) => supplier !== "kramp"));
-                }} disabled={loading || partNumbers.length > 1} />
-                <span><strong>Agente AI sperimentale</strong><small>{partNumbers.length > 1 ? "Non disponibile per la ricerca multipla." : "Il modello guida il browser; i dati finali sono estratti deterministicamente."}</small></span>
-              </label>
+              {METHOD_IDS.map(id => (
+                <label key={id} className={`${styles.methodCard} ${method === id ? styles.methodSelected : ""}`}>
+                  <input type="radio" name="method" value={id} checked={method === id}
+                    disabled={busy || loginOpen}
+                    onChange={() => {
+                      setMethod(id);
+                      setError(undefined);
+                      if (id === "chrome_extension") chrome.refresh();
+                    }}
+                  />
+                  <span><strong>{METHODS[id].label}</strong><small>{METHODS[id].description}</small></span>
+                </label>
+              ))}
             </div>
           </fieldset>
           {method === "agent" && (
@@ -740,12 +462,175 @@ export default function SearchClient() {
               <p>Le schermate del browser, inclusi prezzi e contenuti visibili dell&apos;account, vengono inviate all&apos;API OpenAI. Non vengono inviate credenziali e non vengono salvate dall&apos;app.</p>
             </div>
           )}
+          <fieldset>
+            <legend>Fornitori</legend>
+            <div className={styles.supplierGrid}>
+              {SUPPLIER_IDS.map(id => {
+                const supplier = SUPPLIERS[id];
+                const unavailable = supplierAvailability(id, method, chrome.version);
+                const validity = !isChrome && !unavailable ? loginState(id)?.validity : undefined;
+                const permission = chrome.permissions[id];
+                const hint = unavailable || (isChrome
+                  ? !canEnableSites ? "Permesso richiesto all’avvio"
+                    : permission === undefined ? "Verifica permesso…" : permission ? "Sito abilitato" : "Permesso richiesto"
+                  : validity === "valid" ? "Accesso attivo" : validity === "expired" ? "Sessione scaduta" : "Accesso da verificare");
+                return (
+                  <div key={id} className={styles.supplierOption}>
+                    <label className={styles.checkbox}>
+                      <input type="checkbox" checked={suppliers.includes(id)} onChange={() => toggleSupplier(id)}
+                        disabled={busy || Boolean(unavailable)} />
+                      <span>
+                        <strong>{supplier.name}</strong>
+                        <small>{hint}</small>
+                        {isChrome && supplier.foreground && <small>In primo piano</small>}
+                      </span>
+                    </label>
+                    {isChrome && !unavailable && permission === false && (
+                      <button type="button" disabled={busy} onClick={() => void enableSupplier(id)}>
+                        {enabling === id ? "Conferma in Chrome…" : `Abilita ${supplier.name}`}
+                      </button>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+            {isChrome && (
+              <div className={styles.accessIntro}>
+                <p>Accedi ai portali nel tuo profilo Chrome. L’estensione verifica l’accesso durante la ricerca, un fornitore alla volta.</p>
+                {needsPermission && <p>Abilita i siti selezionati o deseleziona quelli che vuoi escludere.</p>}
+                {suppliers.some(id => SUPPLIERS[id].foreground) && (
+                  <p><strong>Lascia Granit in primo piano</strong> fino al termine della ricerca. Se mancano tutti i prezzi, la scheda resta aperta.</p>
+                )}
+              </div>
+            )}
+          </fieldset>
+          <label htmlFor="part-number">Codici produttore</label>
+          <div className={styles.searchRow}>
+            <textarea
+              id="part-number"
+              name="partNumber"
+              value={partNumber}
+              onChange={event => {
+                setPartNumber(event.target.value);
+                setError(undefined);
+              }}
+              placeholder={METHODS[method].batch ? "Un codice per riga\nEs. 698369\n35061504" : "Es. 698369"}
+              maxLength={650}
+              rows={4}
+              autoComplete="off"
+              required
+              disabled={busy}
+              aria-describedby="search-hint"
+            />
+            <button type="submit" disabled={blocked}>
+              {loading ? partNumbers.length > 1 ? "Batch in corso…" : "Ricerca in corso…"
+                : partNumbers.length > 1 && METHODS[method].batch ? `Cerca ${partNumbers.length} codici` : "Cerca offerte"}
+            </button>
+          </div>
+          <p className={styles.inputHint} id="search-hint" role="status">
+            {partNumbers.length > 0 && issue ? issue : METHODS[method].batch
+              ? `Un codice per riga, massimo ${MAX_BATCH_CODES}. I duplicati identici vengono cercati una sola volta.`
+              : "Un solo codice. Per la ricerca multipla seleziona Playwright."}
+          </p>
         </form>
       </section>
-
-      {loading && !batchJob && <div className={styles.notice} role="status"><span className={styles.spinner} aria-hidden="true" />{chromeLoading
-        ? `${chromeLoading === "granit" ? "Verifica Granit" : `Ricerca ${SUPPLIER_NAMES[chromeLoading]}`} in Chrome. Conferma il permesso in Chrome se richiesto.`
-        : method === "agent" ? "La ricerca agente può richiedere fino a 120 secondi e usa l'API OpenAI." : "La ricerca può richiedere fino a 60 secondi."} Non chiudere la pagina.</div>}
+      {!isChrome && (
+        <section className={styles.accessPanel} aria-labelledby="access-title">
+          <div className={styles.panelHeader}>
+            <div><p className={styles.eyebrow}>Sessioni Playwright</p><h2 id="access-title">Gestione accessi</h2></div>
+            <span className={styles.localPill}>Credenziali solo nel sito</span>
+          </div>
+          <p className={styles.accessIntro}>Lo stato viene verificato automaticamente. Apri il browser di accesso solo quando la sessione risulta scaduta; le credenziali restano sempre nel portale del fornitore.</p>
+          <div className={styles.accessGrid}>
+            {LOCAL_SUPPLIERS.map((supplier) => {
+              const state = loginState(supplier);
+              const active = state ? LOGIN_ACTIVE_STATUSES.has(state.status) : false;
+              const checking = state?.validity === "checking";
+              const verifiedTime = state?.lastVerifiedAt
+                ? new Intl.DateTimeFormat("it-IT", { hour: "2-digit", minute: "2-digit" }).format(new Date(state.lastVerifiedAt))
+                : undefined;
+              const statusLabel = active
+                ? state?.message
+                : checking
+                  ? "Verifica della sessione in corso…"
+                  : state?.validity === "valid"
+                    ? `Accesso attivo${verifiedTime ? ` · verificato alle ${verifiedTime}` : ""}.`
+                    : state?.validity === "expired"
+                      ? "Sessione scaduta. Accedi di nuovo."
+                      : state?.status === "error"
+                        ? state.message
+                        : state?.configured
+                          ? state.message === "Nessuna procedura di accesso in corso."
+                            ? "Sessione salvata, validità da verificare."
+                            : state.message
+                          : "Accesso non ancora configurato.";
+              const statusTone = state?.validity === "valid"
+                ? styles.accessStatusValid
+                : state?.validity === "expired" || state?.status === "error"
+                  ? styles.accessStatusError
+                  : "";
+              const actionLabel = active
+                ? "Annulla"
+                : checking
+                  ? "Verifica in corso…"
+                  : !state?.configured || state.validity === "expired"
+                    ? state?.configured ? "Accedi di nuovo" : "Configura accesso"
+                    : state.validity === "valid" ? "Verifica ora" : "Verifica sessione";
+              return (
+                <article className={styles.accessCard} key={supplier}>
+                  <div>
+                    <strong>{SUPPLIERS[supplier].name}</strong>
+                    <span className={`${styles.accessStatus} ${statusTone}`} role="status">
+                      {(active || checking) && <span className={styles.spinner} aria-hidden="true" />}
+                      {!active && !checking && <span className={styles.statusDot} aria-hidden="true" />}
+                      {statusLabel}
+                    </span>
+                  </div>
+                  <div className={styles.accessActions}>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (active) void manageLogin(supplier, "DELETE");
+                        else if (!state?.configured || state.validity === "expired") void manageLogin(supplier, "POST");
+                        else void manageLogin(supplier, "PUT");
+                      }}
+                      disabled={
+                        loading ||
+                        checking ||
+                        Boolean(loginRequest) ||
+                        (loginActive && !active)
+                      }
+                    >
+                      {actionLabel}
+                    </button>
+                    {state?.configured && state.validity === "unknown" && !active && !checking && (
+                      <button
+                        type="button"
+                        className={styles.accessSecondaryAction}
+                        onClick={() => void manageLogin(supplier, "POST")}
+                        disabled={loading || Boolean(loginRequest) || loginActive}
+                      >
+                        Accedi di nuovo
+                      </button>
+                    )}
+                  </div>
+                </article>
+              );
+            })}
+          </div>
+          {loginError && <div className={`${styles.notice} ${styles.error}`} role="alert">{loginError}</div>}
+        </section>
+      )}
+      {loading && !batchJob && (
+        <div className={styles.notice} role="status">
+          <span className={styles.spinner} aria-hidden="true" />
+          {isChrome ? progress
+            ? `Chrome · ${progress.completed.length + 1} di ${suppliers.length} · ${SUPPLIERS[progress.supplier].name} in corso…`
+            : "Preparazione del confronto in Chrome…"
+            : method === "agent" ? "La ricerca agente può richiedere fino a 120 secondi e usa l'API OpenAI." : "La ricerca può richiedere fino a 60 secondi."} Non chiudere la pagina.
+        </div>
+      )}
+      {progress?.completed.map(result => <SupplierResultBlock key={result.supplier} supplierResult={result} />)}
       {batchJob && (
         <div className={styles.batchProgress} role="status">
           <div>
@@ -766,7 +651,7 @@ export default function SearchClient() {
             </div>
           </div>
           <progress value={batchJob.completedCount} max={batchJob.totalCount} />
-          {batchJob.status === "running" && <button type="button" onClick={() => void cancelBatch()}>Annulla batch</button>}
+          {batchJob.status === "running" && <button type="button" onClick={() => void requestCancellation()}>Annulla batch</button>}
         </div>
       )}
       {error && <div className={`${styles.notice} ${styles.error}`} role="alert">{error}</div>}

@@ -59,6 +59,10 @@ function result(
     offers,
     message,
     retrievedAt: new Date().toISOString(),
+    diagnostics: status === "no_matches" ? [{
+      code: phases.some(phase => phase.name === "product_extraction")
+        ? "product_filter_no_relevant_offers" : "search_no_matches_confirmed",
+    }] : undefined,
     run: { method: "agent", model, durationMs: Date.now() - startedAt, phases: [...phases], ...usage },
   };
 }

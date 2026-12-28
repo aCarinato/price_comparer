@@ -1,12 +1,11 @@
 import { randomUUID } from "node:crypto";
+import { supportsMethod } from "@/lib/providers/capabilities";
 import { isLocalSameOrigin } from "@/lib/http-security";
-import { MAX_BATCH_CODES } from "@/lib/search-input";
+import { isValidPartNumber, MAX_BATCH_CODES } from "@/lib/search-input";
 import { isSupplierLoginActive } from "@/lib/suppliers/login-manager";
 import { runSupplierSearch } from "@/lib/suppliers/search-runner";
 import type { BatchSearchJob, SupplierId } from "@/lib/suppliers/types";
 
-const SUPPORTED_SUPPLIERS = new Set<SupplierId>(["tecnogarden", "errezeta", "kramp"]);
-const PART_NUMBER_PATTERN = /^[\p{L}\p{N}./_+\- ]{1,64}$/u;
 const BATCH_TIMEOUT_MS = 10 * 60_000;
 
 interface InternalBatchJob {
@@ -95,20 +94,17 @@ export async function POST(request: Request): Promise<Response> {
   if (!request.headers.get("content-type")?.toLowerCase().startsWith("application/json")) {
     return json({ error: "È richiesto un corpo JSON." }, 415);
   }
-  if (state.__priceComparerSearchActive) {
-    return json({ error: "È già in corso una ricerca. Attendi il completamento o annullala." }, 409);
-  }
-  if (isSupplierLoginActive()) {
-    return json({ error: "È in corso una procedura di accesso. Completala prima del batch." }, 409);
-  }
-
   let body: unknown;
   try {
     body = await request.json();
   } catch {
     return json({ error: "JSON non valido." }, 400);
   }
-  const candidate = body as { partNumbers?: unknown; suppliers?: unknown };
+  if (!body || typeof body !== "object") return json({ error: "JSON non valido." }, 400);
+  const candidate = body as { partNumbers?: unknown; suppliers?: unknown; method?: unknown };
+  if (candidate.method !== undefined && candidate.method !== "deterministic") {
+    return json({ error: "La ricerca multipla richiede Playwright." }, 400);
+  }
   const rawPartNumbers = Array.isArray(candidate.partNumbers) ? candidate.partNumbers : [];
   const rawSuppliers = Array.isArray(candidate.suppliers) ? candidate.suppliers : [];
   if (rawPartNumbers.some((item) => typeof item !== "string")) {
@@ -118,14 +114,21 @@ export async function POST(request: Request): Promise<Response> {
   if (partNumbers.length < 2 || partNumbers.length > MAX_BATCH_CODES) {
     return json({ error: `Inserisci da 2 a ${MAX_BATCH_CODES} codici distinti, uno per riga.` }, 400);
   }
-  if (partNumbers.some((partNumber) => !PART_NUMBER_PATTERN.test(partNumber))) {
+  if (partNumbers.some((partNumber) => !isValidPartNumber(partNumber))) {
     return json({ error: "Uno o più codici non sono validi (massimo 64 caratteri)." }, 400);
   }
   if (
     rawSuppliers.length === 0 ||
-    rawSuppliers.some((supplier) => typeof supplier !== "string" || !SUPPORTED_SUPPLIERS.has(supplier as SupplierId))
+    rawSuppliers.some((supplier) => !supportsMethod(supplier, "deterministic", true))
   ) {
     return json({ error: "Seleziona almeno un fornitore supportato." }, 400);
+  }
+
+  if (state.__priceComparerSearchActive) {
+    return json({ error: "È già in corso una ricerca. Attendi il completamento o annullala." }, 409);
+  }
+  if (isSupplierLoginActive()) {
+    return json({ error: "È in corso una procedura di accesso. Completala prima del batch." }, 409);
   }
 
   const now = new Date().toISOString();

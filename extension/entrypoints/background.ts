@@ -1,5 +1,7 @@
 import { browser, type Browser } from "wxt/browser";
 import { defineBackground } from "wxt/utils/define-background";
+import { accessReply, comparisonLookupId, validateAccessRequest } from "../../lib/extension/access-protocol";
+import type { ResultSupplierId } from "../../lib/suppliers/types";
 import { isRecord, protocolErrorResponse, respondToExternalMessage } from "../../lib/extension/protocol";
 import {
   ERREZETA_LOOKUP,
@@ -50,48 +52,110 @@ async function requestSupplierAccess(
   }
 }
 
+const permissionsFor = {
+  tecnogarden: tecnoGardenPermissions, granit: granitPermissions, errezeta: errezetaPermissions, kramp: krampPermissions,
+};
+
 export default defineBackground(() => {
   if (import.meta.env.MODE !== "pilot") return;
   const recentRequests = new Set<string>();
   let lookupActive = false;
+  // Only the initiating document may spend these single-use IDs, for this reference.
+  // Discard the grant if the app stops sending lookups or the worker restarts.
+  let comparison: {
+    id: string; documentId: string; tabId: number; partNumber: string;
+    remaining: Set<ResultSupplierId>; expiresAt: number;
+  } | undefined;
 
-  function beginLookup(
-    requestId: string,
-    permissions: Browser.permissions.Permissions,
-    permissionTimeoutMs: number,
-    busy: () => unknown,
-    permissionDenied: () => unknown,
-    navigationError: () => unknown,
-    collect: () => Promise<unknown>,
-    sendResponse: (response: unknown) => void,
-  ) {
-    if (lookupActive || recentRequests.has(requestId)) {
-      sendResponse(busy());
-      return false;
-    }
+  function remember(requestId: string) {
     recentRequests.add(requestId);
     if (recentRequests.size > 32) {
       const oldest = recentRequests.values().next().value;
       if (oldest !== undefined) recentRequests.delete(oldest);
     }
-    lookupActive = true;
-    void requestSupplierAccess(permissions, permissionTimeoutMs).then(async (granted) => {
-      if (!granted) return permissionDenied();
-      return collect();
-    }).catch(navigationError).then(reply => {
-      lookupActive = false;
-      sendResponse(reply);
-    });
-    return true;
   }
 
   browser.runtime.onMessageExternal.addListener((message, sender, sendResponse) => {
     const version = browser.runtime.getManifest().version;
+    if (!lookupActive && comparison && Date.now() >= comparison.expiresAt) comparison = undefined;
+    if (isRecord(message) && (message.type === "CHECK_SUPPLIER_PERMISSION" ||
+        message.type === "ENABLE_SUPPLIER" || message.type === "AUTHORIZE_COMPARISON")) {
+      const validation = validateAccessRequest(message, sender);
+      if (!validation.ok) {
+        sendResponse(protocolErrorResponse(validation, version));
+        return false;
+      }
+      const { request } = validation;
+      const reply = (granted: boolean) => sendResponse(accessReply(request.requestId, version, granted));
+      if (request.type === "CHECK_SUPPLIER_PERMISSION") {
+        void browser.permissions.contains(permissionsFor[request.supplier]()).then(reply, () => reply(false));
+        return true;
+      }
+      const tabId = sender.tab?.id;
+      const documentId = sender.documentId;
+      if (lookupActive || comparison || recentRequests.has(request.requestId) || !documentId || tabId === undefined) {
+        reply(false);
+        return false;
+      }
+      remember(request.requestId);
+      lookupActive = true;
+      // Chrome checks the user gesture even for an already granted permission.
+      // Only Enable may ask for a new site. Check each site's grant again before use.
+      const permissions = request.type === "AUTHORIZE_COMPARISON"
+        ? { permissions: ["scripting" as const] } : permissionsFor[request.supplier]();
+      void requestSupplierAccess(permissions, 30_000).then(granted => {
+        if (granted && request.type === "AUTHORIZE_COMPARISON") {
+          comparison = {
+            id: request.requestId, documentId, tabId, partNumber: request.partNumber,
+            remaining: new Set(request.suppliers), expiresAt: Date.now() + 10_000,
+          };
+        }
+        lookupActive = false;
+        reply(granted);
+      });
+      return true;
+    }
+
     if (!isRecord(message) ||
         (message.type !== TECNO_GARDEN_LOOKUP && message.type !== GRANIT_LOOKUP &&
           message.type !== ERREZETA_LOOKUP && message.type !== KRAMP_LOOKUP)) {
       sendResponse(respondToExternalMessage(message, sender, version));
       return false;
+    }
+
+    function beginLookup(
+      supplier: ResultSupplierId,
+      request: { requestId: string; partNumber: string; foreground?: boolean },
+      permissionTimeoutMs: number,
+      emptyResult: (status: "busy" | "permission_denied" | "navigation_error") => unknown,
+      collect: () => Promise<unknown>,
+    ) {
+      const { requestId } = request;
+      if (lookupActive || recentRequests.has(requestId)) {
+        sendResponse(emptyResult("busy"));
+        return false;
+      }
+      const grant = comparison;
+      if (grant) {
+        if (grant.documentId !== sender.documentId || grant.tabId !== sender.tab?.id ||
+            grant.partNumber !== request.partNumber || requestId !== comparisonLookupId(grant.id, supplier) ||
+            (supplier === "granit" && !request.foreground) || !grant.remaining.delete(supplier)) {
+          sendResponse(emptyResult("busy"));
+          return false;
+        }
+      }
+      remember(requestId);
+      lookupActive = true;
+      const permissions = permissionsFor[supplier]();
+      const access = grant ? browser.permissions.contains(permissions) : requestSupplierAccess(permissions, permissionTimeoutMs);
+      void access.then(granted => granted ? collect() : emptyResult("permission_denied"))
+        .catch(() => emptyResult("navigation_error")).then(reply => {
+          if (grant?.remaining.size) grant.expiresAt = Date.now() + 10_000;
+          else comparison = undefined;
+          lookupActive = false;
+          sendResponse(reply);
+        });
+      return true;
     }
 
     if (message.type === GRANIT_LOOKUP) {
@@ -106,18 +170,14 @@ export default defineBackground(() => {
         requestId, version, { status, products: [], candidateCount: 0, durationMs: 0 },
       );
       return beginLookup(
-        requestId,
-        granitPermissions(),
+        "granit", validation,
         GRANIT_PERMISSION_TIMEOUT_MS,
-        () => emptyResult("busy"),
-        () => emptyResult("permission_denied"),
-        () => emptyResult("navigation_error"),
+        emptyResult,
         async () => granitLookupReply(requestId, version, await collectGranit(partNumber, {
           windowId: appTab?.windowId,
           openerTabId: appTab?.id,
           foreground,
         })),
-        sendResponse,
       );
     }
 
@@ -132,14 +192,10 @@ export default defineBackground(() => {
         requestId, version, { status, products: [], candidateCount: 0, durationMs: 0 },
       );
       return beginLookup(
-        requestId,
-        errezetaPermissions(),
+        "errezeta", validation,
         ERREZETA_PERMISSION_TIMEOUT_MS,
-        () => emptyResult("busy"),
-        () => emptyResult("permission_denied"),
-        () => emptyResult("navigation_error"),
+        emptyResult,
         async () => errezetaLookupReply(requestId, version, await collectErrezeta(partNumber, sender.tab?.windowId)),
-        sendResponse,
       );
     }
 
@@ -154,14 +210,10 @@ export default defineBackground(() => {
         requestId, version, { status, products: [], candidateCount: 0, durationMs: 0 },
       );
       return beginLookup(
-        requestId,
-        krampPermissions(),
+        "kramp", validation,
         KRAMP_PERMISSION_TIMEOUT_MS,
-        () => emptyResult("busy"),
-        () => emptyResult("permission_denied"),
-        () => emptyResult("navigation_error"),
+        emptyResult,
         async () => krampLookupReply(requestId, version, await collectKramp(partNumber, sender.tab?.windowId)),
-        sendResponse,
       );
     }
 
@@ -175,18 +227,14 @@ export default defineBackground(() => {
       requestId, version, { status, products: [], candidateCount: 0, durationMs: 0 },
     );
     return beginLookup(
-      requestId,
-      tecnoGardenPermissions(),
+      "tecnogarden", validation,
       TECNO_GARDEN_PERMISSION_TIMEOUT_MS,
-      () => emptyResult("busy"),
-      () => emptyResult("permission_denied"),
-      () => emptyResult("navigation_error"),
+      emptyResult,
       async () => tecnoGardenLookupReply(
         requestId,
         version,
         await collectTecnoGarden(partNumber, sender.tab?.windowId),
       ),
-      sendResponse,
     );
   });
 });

@@ -17,8 +17,7 @@ import {
   krampPageIsAuthenticated,
 } from "./kramp";
 import type { SupplierId } from "./types";
-
-const SUPPLIERS = ["tecnogarden", "errezeta", "kramp"] as const satisfies readonly SupplierId[];
+import { LOCAL_SUPPLIERS as SUPPLIERS } from "../providers/capabilities";
 
 export type SupplierLoginStatus =
   | "idle"
@@ -406,6 +405,7 @@ export async function getSupplierLoginStates(): Promise<SupplierLoginPublicState
   for (const state of states) {
     if (
       state.configured &&
+      !globalState.__priceComparerSearchActive &&
       state.validity === "unknown" &&
       !state.lastVerifiedAt &&
       !["opening_browser", "waiting_for_login", "verifying"].includes(state.status) &&

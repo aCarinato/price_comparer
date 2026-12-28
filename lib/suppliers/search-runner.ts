@@ -1,4 +1,5 @@
 import { getSupplierAdapter } from "./index";
+import { failedLookup } from "../providers/outcomes";
 import {
   markSupplierSessionExpired,
   markSupplierSessionValid,
@@ -21,10 +22,18 @@ export async function runSupplierSearch(
 ): Promise<SearchResponse> {
   const startedAt = new Date().toISOString();
   const results = await Promise.all(
-    suppliers.map((supplier) => getSupplierAdapter(supplier, {
-      method: options.method,
-      agentModel: options.agentModel,
-    }).lookup(partNumber, { signal: options.signal })),
+    suppliers.map(async (supplier) => {
+      const start = Date.now();
+      try {
+        return await getSupplierAdapter(supplier, options).lookup(partNumber, { signal: options.signal });
+      } catch {
+        return failedLookup(supplier, partNumber, {
+          method: options.method,
+          ...(options.method === "agent" && { model: options.agentModel }),
+          durationMs: Date.now() - start,
+        });
+      }
+    }),
   );
 
   for (const supplierResult of results) {

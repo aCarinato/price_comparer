@@ -2,7 +2,7 @@ import {
   CHROME_EXTENSION_ID,
   EXTENSION_HANDSHAKE_TIMEOUT_MS,
 } from "./config";
-import { createPingRequest, validatePingResponse } from "./protocol";
+import { createPingRequest, isRecord, validatePingResponse } from "./protocol";
 import { isValidPartNumber } from "../search-input";
 import {
   TECNO_GARDEN_REPLY_TIMEOUT_MS,
@@ -24,7 +24,9 @@ import {
 import { errezetaSearchResponse } from "./errezeta-result";
 import { KRAMP_REPLY_TIMEOUT_MS, isKrampPartNumber, krampLookupRequest, validateKrampLookupReply } from "./kramp-protocol";
 import { krampSearchResponse } from "./kramp-result";
-import type { SearchResponse } from "../suppliers/types";
+import type { DisplaySupplierLookupResult, ResultSupplierId, SearchResponse } from "../suppliers/types";
+import { atLeastVersion, COMPARISON_VERSION, SUPPLIERS, supplierAvailability } from "../providers/capabilities";
+import { accessRequest, comparisonLookupId, validateAccessReply, type AccessOperation } from "./access-protocol";
 
 export interface ChromeExternalRuntime {
   lastError?: { message?: string };
@@ -58,114 +60,107 @@ function newRequestId(): string {
   const bytes = new Uint8Array(16);
   globalThis.crypto?.getRandomValues?.(bytes);
   const suffix = Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
-  return `request-${Date.now().toString(36)}-${suffix}`;
+  return `${Date.now().toString(36)}-${suffix}`;
+}
+
+export class ChromeRequestError extends Error {
+  constructor(readonly code: "extension_unavailable" | "lookup_timeout" | "extension_invalid_reply", message: string) {
+    super(message);
+  }
+}
+
+function invalidReply() {
+  return new ChromeRequestError("extension_invalid_reply", "Risposta dell’estensione non valida. Ricarica l’estensione e riprova.");
 }
 
 function sendToChrome(runtime: ChromeExternalRuntime, request: unknown, timeoutMs: number, timeoutMessage: string) {
   return new Promise<unknown>((resolve, reject) => {
-    const timeout = setTimeout(() => reject(new Error(timeoutMessage)), timeoutMs);
+    const timeout = setTimeout(() => reject(new ChromeRequestError("lookup_timeout", timeoutMessage)), timeoutMs);
     try {
       runtime.sendMessage(CHROME_EXTENSION_ID, request, (response) => {
         const lastError = runtime.lastError;
         clearTimeout(timeout);
-        if (lastError) reject(new Error(UNAVAILABLE_MESSAGE));
+        if (lastError) reject(new ChromeRequestError("extension_unavailable", UNAVAILABLE_MESSAGE));
         else resolve(response);
       });
     } catch {
       clearTimeout(timeout);
-      reject(new Error(UNAVAILABLE_MESSAGE));
+      reject(new ChromeRequestError("extension_unavailable", UNAVAILABLE_MESSAGE));
     }
   });
 }
 
-export function supportsTecnoGardenLookup(extensionVersion: string): boolean {
-  const [major, minor] = extensionVersion.split(".").map(Number);
-  return major > 0 || minor >= 2;
+export function supportsTecnoGardenLookup(version: string): boolean {
+  return atLeastVersion(version, SUPPLIERS.tecnogarden.minVersion);
 }
 
-export function supportsGranitLookup(extensionVersion: string, foreground = false): boolean {
-  const [major, minor, patch = 0] = extensionVersion.split(".").map(Number);
-  return major > 0 || minor > 3 || (minor === 3 && patch >= (foreground ? 4 : 1));
+export function supportsGranitLookup(version: string, foreground = false): boolean {
+  return atLeastVersion(version, foreground ? SUPPLIERS.granit.minVersion : "0.3.1");
 }
 
-export function supportsErrezetaLookup(extensionVersion: string): boolean {
-  const [major, minor] = extensionVersion.split(".").map(Number);
-  return major > 0 || minor >= 4;
+export function supportsErrezetaLookup(version: string): boolean {
+  return atLeastVersion(version, SUPPLIERS.errezeta.minVersion);
 }
 
-export function supportsKrampLookup(extensionVersion: string): boolean {
-  const [major, minor] = extensionVersion.split(".").map(Number);
-  return major > 0 || minor >= 5;
+export function supportsKrampLookup(version: string): boolean {
+  return atLeastVersion(version, SUPPLIERS.kramp.minVersion);
 }
 
-export async function searchTecnoGardenInChrome(partNumber: string): Promise<SearchResponse> {
-  if (!isValidPartNumber(partNumber)) throw new Error("Inserisci un solo codice prodotto valido.");
+export async function chromeAccess(operation: AccessOperation, version: string, requestId = newRequestId()) {
+  if (!atLeastVersion(version, COMPARISON_VERSION)) throw new Error(`Aggiorna l’estensione alla versione ${COMPARISON_VERSION}.`);
   const runtime = installedRuntime();
-  if (!runtime) throw new Error(UNAVAILABLE_MESSAGE);
-  const requestId = newRequestId();
-  const startedAt = new Date().toISOString();
-  const reply = await sendToChrome(
-    runtime,
-    tecnoGardenLookupRequest(partNumber, requestId),
-    TECNO_GARDEN_REPLY_TIMEOUT_MS,
-    "L’estensione non ha risposto in tempo. Controlla Chrome e riprova.",
-  );
-  const outcome = validateTecnoGardenLookupReply(reply, requestId);
-  if (!outcome) throw new Error("Risposta dell’estensione non valida. Ricarica l’estensione e riprova.");
-  return tecnoGardenSearchResponse(partNumber, outcome, startedAt, new Date().toISOString());
+  if (!runtime) throw new ChromeRequestError("extension_unavailable", UNAVAILABLE_MESSAGE);
+  const timeout = operation.type === "CHECK_SUPPLIER_PERMISSION" ? 5_000 : 35_000;
+  const reply = await sendToChrome(runtime, accessRequest(operation, requestId), timeout, "Verifica dei permessi scaduta.");
+  const granted = validateAccessReply(reply, requestId, version);
+  if (granted === undefined) throw invalidReply();
+  return granted;
 }
 
-export async function searchGranitInChrome(partNumber: string, foreground = false): Promise<SearchResponse> {
-  if (!isValidPartNumber(partNumber)) throw new Error("Inserisci un solo codice prodotto valido.");
-  const runtime = installedRuntime();
-  if (!runtime) throw new Error(UNAVAILABLE_MESSAGE);
+export async function authorizeComparison(partNumber: string, suppliers: ResultSupplierId[], version: string) {
   const requestId = newRequestId();
-  const startedAt = new Date().toISOString();
-  const reply = await sendToChrome(
-    runtime,
-    granitLookupRequest(partNumber, requestId, foreground),
-    GRANIT_REPLY_TIMEOUT_MS,
-    "L’estensione non ha risposto in tempo. Controlla Chrome e riprova.",
-  );
-  const outcome = validateGranitLookupReply(reply, requestId);
-  if (!outcome) throw new Error("Risposta Granit dell’estensione non valida. Ricarica l’estensione e riprova.");
-  return granitSearchResponse(partNumber, outcome, startedAt, new Date().toISOString());
+  const granted = await chromeAccess({ type: "AUTHORIZE_COMPARISON", suppliers, partNumber }, version, requestId);
+  if (!granted) throw new Error("Confronto non autorizzato. Verifica i permessi e che non ci siano ricerche in corso in Chrome.");
+  return requestId;
 }
 
-export async function searchErrezetaInChrome(partNumber: string): Promise<SearchResponse> {
-  if (!isValidPartNumber(partNumber)) throw new Error("Inserisci un solo codice prodotto valido.");
-  const runtime = installedRuntime();
-  if (!runtime) throw new Error(UNAVAILABLE_MESSAGE);
-  const requestId = newRequestId();
-  const startedAt = new Date().toISOString();
-  const reply = await sendToChrome(
-    runtime,
-    errezetaLookupRequest(partNumber, requestId),
-    ERREZETA_REPLY_TIMEOUT_MS,
-    "L’estensione non ha risposto in tempo. Controlla Chrome e riprova.",
-  );
-  const outcome = validateErrezetaLookupReply(reply, requestId);
-  if (!outcome) throw new Error("Risposta Errezeta non valida. Ricarica l’estensione e riprova.");
-  return errezetaSearchResponse(partNumber, outcome, startedAt, new Date().toISOString());
-}
-
-export async function searchKrampInChrome(partNumber: string): Promise<SearchResponse> {
-  if (!isKrampPartNumber(partNumber)) {
+export async function searchInChrome({ supplier, partNumber, version, comparisonId }: {
+  supplier: ResultSupplierId; partNumber: string; version: string; comparisonId?: string;
+}): Promise<DisplaySupplierLookupResult> {
+  const unavailable = supplierAvailability(supplier, "chrome_extension", version);
+  if (unavailable) throw new Error(unavailable);
+  if (!isValidPartNumber(partNumber) || (supplier === "kramp" && !isKrampPartNumber(partNumber))) {
     throw new Error("Inserisci un solo codice prodotto valido.");
   }
   const runtime = installedRuntime();
-  if (!runtime) throw new Error(UNAVAILABLE_MESSAGE);
-  const requestId = newRequestId();
+  if (!runtime) throw new ChromeRequestError("extension_unavailable", UNAVAILABLE_MESSAGE);
+  const requestId = comparisonId ? comparisonLookupId(comparisonId, supplier) : newRequestId();
   const startedAt = new Date().toISOString();
-  const reply = await sendToChrome(
-    runtime,
-    krampLookupRequest(partNumber, requestId),
-    KRAMP_REPLY_TIMEOUT_MS,
-    "L’estensione non ha risposto in tempo. Controlla Chrome e riprova.",
-  );
-  const outcome = validateKrampLookupReply(reply, requestId);
-  if (!outcome) throw new Error("Risposta Kramp non valida. Ricarica l’estensione e riprova.");
-  return krampSearchResponse(partNumber, outcome, startedAt, new Date().toISOString());
+
+  const lookup = async <T>(
+    request: unknown, timeout: number, validate: (reply: unknown, id: string) => T | undefined,
+    parse: (query: string, outcome: T, start: string, end: string) => SearchResponse,
+  ) => {
+    const reply = await sendToChrome(runtime, request, timeout, "L’estensione non ha risposto in tempo. Controlla Chrome e riprova.");
+    const outcome = validate(reply, requestId);
+    if (!outcome || !isRecord(reply) || reply.extensionVersion !== version) throw invalidReply();
+    return parse(partNumber, outcome, startedAt, new Date().toISOString()).results[0];
+  };
+
+  switch (supplier) {
+    case "tecnogarden":
+      return lookup(tecnoGardenLookupRequest(partNumber, requestId), TECNO_GARDEN_REPLY_TIMEOUT_MS,
+        validateTecnoGardenLookupReply, tecnoGardenSearchResponse);
+    case "granit":
+      return lookup(granitLookupRequest(partNumber, requestId, SUPPLIERS.granit.foreground), GRANIT_REPLY_TIMEOUT_MS,
+        validateGranitLookupReply, granitSearchResponse);
+    case "errezeta":
+      return lookup(errezetaLookupRequest(partNumber, requestId), ERREZETA_REPLY_TIMEOUT_MS,
+        validateErrezetaLookupReply, errezetaSearchResponse);
+    case "kramp":
+      return lookup(krampLookupRequest(partNumber, requestId), KRAMP_REPLY_TIMEOUT_MS,
+        validateKrampLookupReply, krampSearchResponse);
+  }
 }
 
 export async function detectChromeExtension(options: {

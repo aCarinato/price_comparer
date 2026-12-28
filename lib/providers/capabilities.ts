@@ -1,0 +1,77 @@
+import { isExtensionVersion } from "../extension/protocol";
+import { ERREZETA_BASE_URL } from "../suppliers/errezeta-site";
+import { GRANIT_BASE_URL } from "../suppliers/granit-site";
+import { KRAMP_SHOP_URL } from "../suppliers/kramp-site";
+import { TECNO_GARDEN_BASE_URL } from "../suppliers/tecnogarden-site";
+import type { LookupRunMetadata, ResultSupplierId, SupplierId } from "../suppliers/types";
+
+export type ExecutionMethod = LookupRunMetadata["method"];
+
+export const METHODS = {
+  deterministic: {
+    label: "Playwright", authentication: "local", single: true, batch: true,
+    description: "Ricerca deterministica, fino a 10 codici per volta.",
+  },
+  chrome_extension: {
+    label: "Chrome Extension", authentication: "chrome", single: true, batch: false,
+    description: "Un codice con le sessioni del tuo profilo Chrome.",
+  },
+  agent: {
+    label: "Agente AI", authentication: "local", single: true, batch: false,
+    description: "Sperimentale. Il modello guida il browser per un solo codice.",
+  },
+} as const satisfies Record<ExecutionMethod, {
+  label: string; authentication: "local" | "chrome"; single: boolean; batch: boolean; description: string;
+}>;
+
+export const SUPPLIERS = {
+  tecnogarden: {
+    name: "Tecno Garden", url: TECNO_GARDEN_BASE_URL,
+    methods: ["deterministic", "chrome_extension", "agent"], foreground: false, minVersion: "0.2.0",
+  },
+  errezeta: {
+    name: "Errezeta Garden", url: ERREZETA_BASE_URL,
+    methods: ["deterministic", "chrome_extension", "agent"], foreground: false, minVersion: "0.4.0",
+  },
+  kramp: {
+    name: "Kramp", url: KRAMP_SHOP_URL,
+    methods: ["deterministic", "chrome_extension"], foreground: false, minVersion: "0.5.0",
+  },
+  granit: {
+    name: "Granit", url: GRANIT_BASE_URL,
+    methods: ["chrome_extension"], foreground: true, minVersion: "0.3.4",
+  },
+} satisfies Record<ResultSupplierId, {
+  name: string; url: string; methods: ExecutionMethod[]; foreground: boolean; minVersion: string;
+}>;
+
+export const SUPPLIER_IDS = Object.keys(SUPPLIERS) as ResultSupplierId[];
+export const METHOD_IDS = Object.keys(METHODS) as ExecutionMethod[];
+export const COMPARISON_VERSION = "0.6.0";
+
+export function supportsMethod(supplier: unknown, method: ExecutionMethod, batch = false): supplier is ResultSupplierId {
+  if (typeof supplier !== "string" || !Object.hasOwn(SUPPLIERS, supplier) || !Object.hasOwn(METHODS, method)) return false;
+  const methods: ExecutionMethod[] = SUPPLIERS[supplier as ResultSupplierId].methods;
+  return methods.includes(method) && (batch ? METHODS[method].batch : METHODS[method].single);
+}
+
+export const LOCAL_SUPPLIERS = SUPPLIER_IDS.filter((id): id is SupplierId => supportsMethod(id, "deterministic"));
+
+export function atLeastVersion(actual: string, required: string): boolean {
+  if (!isExtensionVersion(actual)) return false;
+  const parts = actual.split(".").map(Number);
+  for (const [index, minimum] of required.split(".").map(Number).entries()) {
+    const current = parts[index] ?? 0;
+    if (current !== minimum) return current > minimum;
+  }
+  return true;
+}
+
+export function supplierAvailability(id: ResultSupplierId, method: ExecutionMethod, version?: string) {
+  const supplier = SUPPLIERS[id];
+  if (!supportsMethod(id, method)) return `Disponibile con ${supplier.methods.map(key => METHODS[key].label).join(" o ")}`;
+  if (method === "chrome_extension") {
+    if (!version) return "Estensione non connessa";
+    if (!atLeastVersion(version, supplier.minVersion)) return `Richiede l’estensione ${supplier.minVersion} o successiva`;
+  }
+}

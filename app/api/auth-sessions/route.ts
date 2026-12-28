@@ -6,8 +6,7 @@ import {
   startSupplierSessionValidation,
 } from "@/lib/suppliers/login-manager";
 import type { SupplierId } from "@/lib/suppliers/types";
-
-const SUPPLIERS = new Set<SupplierId>(["tecnogarden", "errezeta", "kramp"]);
+import { LOCAL_SUPPLIERS } from "@/lib/providers/capabilities";
 
 function json(body: unknown, status = 200): Response {
   return Response.json(body, {
@@ -47,7 +46,7 @@ export async function POST(request: Request): Promise<Response> {
     return json({ error: "JSON non valido." }, 400);
   }
   const supplier = (body as { supplier?: unknown }).supplier;
-  if (typeof supplier !== "string" || !SUPPLIERS.has(supplier as SupplierId)) {
+  if (typeof supplier !== "string" || !LOCAL_SUPPLIERS.includes(supplier as SupplierId)) {
     return json({ error: "Fornitore non supportato." }, 400);
   }
 
@@ -70,7 +69,7 @@ export async function PUT(request: Request): Promise<Response> {
     return json({ error: "JSON non valido." }, 400);
   }
   const supplier = (body as { supplier?: unknown }).supplier;
-  if (typeof supplier !== "string" || !SUPPLIERS.has(supplier as SupplierId)) {
+  if (typeof supplier !== "string" || !LOCAL_SUPPLIERS.includes(supplier as SupplierId)) {
     return json({ error: "Fornitore non supportato." }, 400);
   }
   const started = startSupplierSessionValidation(supplier as SupplierId);
