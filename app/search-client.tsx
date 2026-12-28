@@ -2,18 +2,25 @@
 
 import Image from "next/image";
 import { FormEvent, useCallback, useEffect, useRef, useState } from "react";
-import { searchTecnoGardenInChrome, supportsTecnoGardenLookup, type ExtensionConnectionResult } from "@/lib/extension/client";
+import {
+  searchErrezetaInChrome, searchGranitInChrome, searchKrampInChrome, searchTecnoGardenInChrome,
+  supportsErrezetaLookup, supportsGranitLookup, supportsKrampLookup, supportsTecnoGardenLookup, type ExtensionConnectionResult,
+} from "@/lib/extension/client";
+import { ERREZETA_BASE_URL } from "@/lib/suppliers/errezeta-site";
+import { KRAMP_SHOP_URL } from "@/lib/suppliers/kramp-site";
+import { GRANIT_BASE_URL, granitProductUrl } from "@/lib/suppliers/granit-site";
 import { isValidPartNumber, MAX_BATCH_CODES, parsePartNumberLines } from "@/lib/search-input";
 import { TECNO_GARDEN_BASE_URL } from "@/lib/suppliers/tecnogarden-site";
-import type { AgentModel, BatchSearchJob, LookupDiagnosticCode, LookupMethod, LookupPhaseName, MatchKind, Offer, SearchResponse, SupplierId, SupplierLookupResult } from "@/lib/suppliers/types";
+import type { AgentModel, BatchSearchJob, DisplaySupplierLookupResult, LookupDiagnosticCode, LookupMethod, LookupPhaseName, MatchKind, Offer, SearchResponse, SupplierId } from "@/lib/suppliers/types";
 import ExtensionConnectionIndicator from "./extension-connection-indicator";
 import styles from "./page.module.css";
 
-const STATUS_LABELS: Record<SupplierLookupResult["status"], string> = {
+const STATUS_LABELS: Record<DisplaySupplierLookupResult["status"], string> = {
   success: "Ricerca completata",
   partial: "Risultato parziale",
   no_matches: "Nessun risultato",
   login_required: "Accesso richiesto",
+  access_unverified: "Accesso da verificare",
   timeout: "Tempo scaduto",
   access_blocked: "Accesso bloccato",
   navigation_error: "Errore di navigazione",
@@ -48,6 +55,7 @@ const DIAGNOSTIC_LABELS: Record<LookupDiagnosticCode, string> = {
   product_extraction_failed: "Estrazione prodotti non riuscita",
   browser_unavailable: "Browser locale non disponibile",
   extension_permission_denied: "Permesso Chrome non concesso",
+  extension_access_unverified: "Accesso Chrome non verificato",
   extension_tab_closed: "Scheda Chrome chiusa",
   extension_tab_released: "Scheda Chrome non più controllata",
   navigation_failed: "Navigazione non completata",
@@ -71,6 +79,8 @@ interface SupplierLoginState {
   lastVerifiedAt?: string;
 }
 
+type ChromeSupplier = "tecnogarden" | "granit" | "errezeta" | "kramp";
+
 const LOGIN_ACTIVE_STATUSES = new Set<SupplierLoginStatus>([
   "opening_browser",
   "waiting_for_login",
@@ -84,6 +94,12 @@ const SUPPLIER_NAMES: Record<SupplierId, string> = {
 };
 
 const SUPPLIERS = ["tecnogarden", "errezeta", "kramp"] as const satisfies readonly SupplierId[];
+const CHROME_SUPPLIER_LINKS: Partial<Record<DisplaySupplierLookupResult["supplier"], { name: string; url: string }>> = {
+  granit: { name: "Granit", url: GRANIT_BASE_URL },
+  tecnogarden: { name: "Tecno Garden", url: TECNO_GARDEN_BASE_URL },
+  errezeta: { name: "Errezeta Garden", url: ERREZETA_BASE_URL },
+  kramp: { name: "Kramp", url: KRAMP_SHOP_URL },
+};
 
 function OfferImage({ offer }: { offer: Offer }) {
   const [failed, setFailed] = useState(false);
@@ -108,6 +124,8 @@ function OfferImage({ offer }: { offer: Offer }) {
 }
 
 function OfferCard({ offer }: { offer: Offer }) {
+  const showsGrossAndNet = offer.supplier === "kramp" || offer.supplier === "granit";
+  const opensGranitResults = offer.supplier === "granit" && !granitProductUrl(offer.productUrl);
   return (
     <article className={styles.offerCard}>
       <div className={styles.offerTopline}>
@@ -128,8 +146,8 @@ function OfferCard({ offer }: { offer: Offer }) {
             <div><dt>Disponibilità</dt><dd>{offer.availabilityText ?? "Non verificata"}</dd></div>
           </dl>
           <div className={styles.commercial}>
-            <div><span>{offer.supplier === "kramp" ? "Prezzo lordo mostrato" : "Prezzo di listino"}</span><strong>{offer.listPrice?.displayed ?? "Non disponibile"}</strong></div>
-            <div className={styles.customerPrice}><span>{offer.supplier === "kramp" ? "Prezzo netto mostrato" : "Prezzo cliente"}</span><strong>{offer.customerPrice?.displayed ?? "Non disponibile"}</strong></div>
+            <div><span>{showsGrossAndNet ? "Prezzo lordo mostrato" : "Prezzo di listino"}</span><strong>{offer.listPrice?.displayed ?? "Non disponibile"}</strong></div>
+            <div className={styles.customerPrice}><span>{showsGrossAndNet ? "Prezzo netto mostrato" : "Prezzo cliente"}</span><strong>{offer.customerPrice?.displayed ?? "Non disponibile"}</strong></div>
             <div><span>IVA</span><strong>{offer.vatLabel}</strong></div>
             <div><span>Confezione / base prezzo</span><strong>{offer.priceBasisLabel}</strong></div>
           </div>
@@ -137,21 +155,30 @@ function OfferCard({ offer }: { offer: Offer }) {
       </div>
       <footer className={styles.offerFooter}>
         <span>Rilevato il {new Intl.DateTimeFormat("it-IT", { dateStyle: "short", timeStyle: "medium" }).format(new Date(offer.retrievedAt))}</span>
-        <a href={offer.productUrl} target="_blank" rel="noreferrer">Apri prodotto <span aria-hidden="true">↗</span></a>
+        <a href={offer.productUrl} target="_blank" rel="noreferrer">
+          {opensGranitResults ? "Apri risultati su Granit" : "Apri prodotto"} <span aria-hidden="true">↗</span>
+        </a>
       </footer>
     </article>
   );
 }
 
-function SupplierResultBlock({ supplierResult }: { supplierResult: SupplierLookupResult }) {
+function SupplierResultBlock({ supplierResult }: { supplierResult: DisplaySupplierLookupResult }) {
   const chromeLookup = supplierResult.run?.method === "chrome_extension";
+  const manualSupplier = CHROME_SUPPLIER_LINKS[supplierResult.supplier];
+  const showManualLink = chromeLookup && manualSupplier && (
+    supplierResult.status === "login_required" || supplierResult.status === "access_unverified" ||
+    supplierResult.status === "access_blocked" ||
+    ((supplierResult.supplier === "granit" || supplierResult.supplier === "errezeta" || supplierResult.supplier === "kramp") &&
+      ["navigation_error", "extraction_error"].includes(supplierResult.status))
+  );
   return (
     <div>
       <div className={`${styles.supplierStatus} ${styles[supplierResult.status]}`}>
         <strong>{supplierResult.supplierName}: {STATUS_LABELS[supplierResult.status]}</strong>
         {supplierResult.message && <span>{supplierResult.message}</span>}
-        {chromeLookup && (supplierResult.status === "login_required" || supplierResult.status === "access_blocked") && (
-          <a href={TECNO_GARDEN_BASE_URL} target="_blank" rel="noreferrer">Apri Tecno Garden</a>
+        {showManualLink && (
+          <a href={manualSupplier.url} target="_blank" rel="noreferrer">Apri {manualSupplier.name}</a>
         )}
       </div>
       {supplierResult.run && (
@@ -182,12 +209,21 @@ function SupplierResultBlock({ supplierResult }: { supplierResult: SupplierLooku
 
 function SearchResponseBlock({ response, showHeader = true }: { response: SearchResponse; showHeader?: boolean }) {
   const offerCount = response.results.reduce((total, item) => total + item.offers.length, 0);
+  const [firstResult] = response.results;
+  const chromeShop = (firstResult?.supplier === "errezeta" || firstResult?.supplier === "kramp") &&
+    firstResult.run?.method === "chrome_extension";
+  const singleKramp = response.results.length === 1 && firstResult?.supplier === "kramp";
+  const stopped = offerCount === 0 && firstResult?.status !== "no_matches" &&
+    (firstResult?.supplier === "granit" || chromeShop || singleKramp);
+  const heading = stopped
+    ? `Ricerca ${firstResult.supplier === "granit" ? "Granit" : firstResult.supplierName} interrotta`
+    : offerCount === 1 ? "1 offerta trovata" : `${offerCount} offerte trovate`;
   return (
     <section className={showHeader ? styles.results : styles.batchTabContent} aria-live="polite">
     <>
       {showHeader && (
         <div className={styles.resultsHeader}>
-          <div><p className={styles.eyebrow}>Risultati per “{response.query}”</p><h2>{offerCount === 1 ? "1 offerta trovata" : `${offerCount} offerte trovate`}</h2></div>
+          <div><p className={styles.eyebrow}>Risultati per “{response.query}”</p><h2>{heading}</h2></div>
           <span>Una ricerca alla volta</span>
         </div>
       )}
@@ -285,7 +321,7 @@ export default function SearchClient() {
   const [loginError, setLoginError] = useState<string>();
   const [loginRequest, setLoginRequest] = useState<SupplierId>();
   const [chromeConnection, setChromeConnection] = useState<ExtensionConnectionResult>();
-  const [chromeLoading, setChromeLoading] = useState(false);
+  const [chromeLoading, setChromeLoading] = useState<ChromeSupplier>();
   const chromeLookupInProgress = useRef(false);
 
   const refreshLoginStates = useCallback(async () => {
@@ -470,23 +506,34 @@ export default function SearchClient() {
     (item) => LOGIN_ACTIVE_STATUSES.has(item.status) || item.validity === "checking",
   );
   const chromeCode = partNumbers.length === 1 && isValidPartNumber(partNumbers[0]) ? partNumbers[0] : undefined;
-  const chromeReady = chromeConnection?.status === "connected" && supportsTecnoGardenLookup(chromeConnection.extensionVersion);
+  const tecnoChromeReady = chromeConnection?.status === "connected" && supportsTecnoGardenLookup(chromeConnection.extensionVersion);
+  const granitChromeReady = chromeConnection?.status === "connected" && supportsGranitLookup(chromeConnection.extensionVersion);
+  const errezetaChromeReady = chromeConnection?.status === "connected" && supportsErrezetaLookup(chromeConnection.extensionVersion);
+  const krampChromeReady = chromeConnection?.status === "connected" && supportsKrampLookup(chromeConnection.extensionVersion);
+  const granitForeground = chromeConnection?.status === "connected" && supportsGranitLookup(chromeConnection.extensionVersion, true);
 
-  async function handleChromeLookup() {
-    if (!chromeCode || !chromeReady || loading || loginActive || loginRequest || chromeLookupInProgress.current) return;
+  async function handleChromeLookup(supplier: ChromeSupplier) {
+    const ready = { tecnogarden: tecnoChromeReady, granit: granitChromeReady, errezeta: errezetaChromeReady, kramp: krampChromeReady }[supplier];
+    if (!chromeCode || !ready || loading || loginActive || loginRequest || chromeLookupInProgress.current) return;
     chromeLookupInProgress.current = true;
-    setChromeLoading(true);
+    setChromeLoading(supplier);
     setLoading(true);
     setError(undefined);
     setResponse(undefined);
     setBatchJob(undefined);
     try {
-      setResponse(await searchTecnoGardenInChrome(chromeCode));
+      const lookup = {
+        tecnogarden: searchTecnoGardenInChrome,
+        granit: (code: string) => searchGranitInChrome(code, granitForeground),
+        errezeta: searchErrezetaInChrome,
+        kramp: searchKrampInChrome,
+      }[supplier];
+      setResponse(await lookup(chromeCode));
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "Impossibile completare la ricerca in Chrome.");
     } finally {
       chromeLookupInProgress.current = false;
-      setChromeLoading(false);
+      setChromeLoading(undefined);
       setLoading(false);
     }
   }
@@ -615,14 +662,39 @@ export default function SearchClient() {
             <div className={styles.chromeTest}>
               <button
                 type="button"
-                onClick={() => void handleChromeLookup()}
-                disabled={!chromeCode || !chromeReady || loading || loginActive || Boolean(loginRequest)}
+                onClick={() => void handleChromeLookup("tecnogarden")}
+                disabled={!chromeCode || !tecnoChromeReady || loading || loginActive || Boolean(loginRequest)}
               >
                 Cerca Tecno Garden in Chrome (test)
               </button>
-              <span>{chromeReady
-                ? "Un solo codice, con la sessione del tuo profilo Chrome."
-                : "Per il test serve l’estensione Chrome 0.2.0 o successiva."}</span>
+              <button
+                type="button"
+                onClick={() => void handleChromeLookup("errezeta")}
+                disabled={!chromeCode || !errezetaChromeReady || loading || loginActive || Boolean(loginRequest)}
+              >
+                Cerca Errezeta Garden in Chrome (test)
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleChromeLookup("kramp")}
+                disabled={!chromeCode || !krampChromeReady || loading || loginActive || Boolean(loginRequest)}
+              >
+                Cerca Kramp in Chrome (test)
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleChromeLookup("granit")}
+                disabled={!chromeCode || !granitChromeReady || loading || loginActive || Boolean(loginRequest)}
+              >
+                {granitForeground ? "Verifica Granit in scheda visibile (test)" : "Verifica Granit in Chrome (test)"}
+              </button>
+              <span>{granitForeground
+                ? "Lascia Granit in primo piano durante la verifica. Se mancano i prezzi, la scheda resta aperta."
+                : granitChromeReady
+                  ? "Un solo codice, con la sessione del tuo profilo Chrome."
+                  : "Tecno Garden richiede almeno la versione 0.2.0. Granit richiede la 0.3.1."}
+                {!errezetaChromeReady && " Errezeta Garden richiede almeno la versione 0.4.0."}
+                {!krampChromeReady && " Kramp richiede almeno la versione 0.5.0."}</span>
             </div>
           )}
           <fieldset>
@@ -672,7 +744,7 @@ export default function SearchClient() {
       </section>
 
       {loading && !batchJob && <div className={styles.notice} role="status"><span className={styles.spinner} aria-hidden="true" />{chromeLoading
-        ? "Ricerca Tecno Garden in Chrome. Conferma il permesso in Chrome se richiesto."
+        ? `${chromeLoading === "granit" ? "Verifica Granit" : `Ricerca ${SUPPLIER_NAMES[chromeLoading]}`} in Chrome. Conferma il permesso in Chrome se richiesto.`
         : method === "agent" ? "La ricerca agente può richiedere fino a 120 secondi e usa l'API OpenAI." : "La ricerca può richiedere fino a 60 secondi."} Non chiudere la pagina.</div>}
       {batchJob && (
         <div className={styles.batchProgress} role="status">

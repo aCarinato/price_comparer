@@ -7,7 +7,9 @@ import {
   measurePhase,
 } from "./browser-performance";
 import { makeLookupDiagnostics } from "./lookup-diagnostics";
-import { parseKrampProduct } from "./kramp-parser";
+import { parseKrampAttributes, parseKrampProduct } from "./kramp-parser";
+import { classifyKrampSearchHeading, krampSearchOutcomePattern } from "./kramp-search";
+import { KRAMP_BASE_URL, KRAMP_MAX_PRODUCTS, KRAMP_SHOP_URL, krampSearchUrl } from "./kramp-site";
 import type {
   LookupDiagnostic,
   LookupDiagnosticCode,
@@ -20,8 +22,8 @@ import type {
   SupplierResultStatus,
 } from "./types";
 
-export const KRAMP_BASE_URL = "https://www.kramp.com";
-export const KRAMP_SHOP_URL = "https://www.kramp.com/shop-it/it";
+export { classifyKrampSearchHeading } from "./kramp-search";
+export { KRAMP_BASE_URL, KRAMP_SHOP_URL } from "./kramp-site";
 export const KRAMP_LOGIN_URL =
   "https://login.kramp.com/?redirectTo=https%3A%2F%2Fwww.kramp.com%2Fshop-it%2Fit&country=it&lang=it";
 export const KRAMP_AUTH_STATE_PATH = path.join(process.cwd(), ".auth", "kramp.json");
@@ -29,7 +31,6 @@ export const KRAMP_VERIFICATION_URL =
   "https://www.kramp.com/shop-it/it/p/filtro-aria--698369";
 
 const DEFAULT_TIMEOUT_MS = 60_000;
-const MAX_PRODUCTS = 50;
 
 interface KrampSearchCandidate {
   url: string;
@@ -120,47 +121,25 @@ async function optionalText(locator: Locator): Promise<string | undefined> {
   return locator.first().innerText().catch(() => undefined);
 }
 
-function lastMoneyLabel(labels: string[]): string | undefined {
-  return labels.map((label) => label.trim()).filter((label) => /\d[\d.,]*\s*€|€\s*\d/.test(label)).at(-1);
-}
-
-export function classifyKrampSearchHeading(
-  heading: string,
-  query: string,
-): "results" | "no_matches" | undefined {
-  const normalized = heading.replace(/\s+/g, " ").trim();
-  const escapedQuery = query.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  if (new RegExp(`risultat[oi] di ricerca per ${escapedQuery}`, "i").test(normalized)) {
-    return "results";
-  }
-  if (new RegExp(`non abbiamo trovato risultati per la ricerca [“\"]?${escapedQuery}[”\"]?`, "i").test(normalized)) {
-    return "no_matches";
-  }
-  if (new RegExp(`nessuna corrispondenza esatta trovata per:\\s*[“\"]?${escapedQuery}[”\"]?`, "i").test(normalized)) {
-    return "no_matches";
-  }
-  return undefined;
-}
-
-function krampSearchOutcomePattern(query: string): RegExp {
-  const escapedQuery = query.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  return new RegExp(
-    `(?:risultat[oi] di ricerca per ${escapedQuery}|non abbiamo trovato risultati per la ricerca [“\"]?${escapedQuery}[”\"]?|nessuna corrispondenza esatta trovata per:\\s*[“\"]?${escapedQuery}[”\"]?)`,
-    "i",
-  );
-}
-
 async function revealCommercialFields(card: Locator): Promise<{
   customerPriceLabel?: string;
   availabilityText?: string;
 }> {
   const netPrice = card.getByTestId("show-net-price").first();
   const netButton = netPrice.getByTestId("show-net-price-show-lazy-reveal");
-  if ((await netButton.count()) > 0) {
+  if (await netButton.isVisible()) {
     await netButton.click().catch(() => undefined);
-    await netPrice.locator("span").first().waitFor({ state: "visible", timeout: 5_000 }).catch(() => undefined);
+    await netButton.waitFor({ state: "hidden", timeout: 5_000 }).catch(() => undefined);
   }
-  const customerPriceLabel = lastMoneyLabel(await netPrice.locator("span").allInnerTexts().catch(() => []));
+  const customerPriceLabel = await netPrice.isVisible() && !await netButton.isVisible()
+    ? await netPrice.evaluate((root) => {
+      const crossedOut = [root, ...root.querySelectorAll("*")].some(element =>
+        /€|\bEUR\b/i.test(element.textContent ?? "") && element.getClientRects().length > 0 &&
+        getComputedStyle(element).visibility === "visible" &&
+        (element.matches("s, del, strike") || getComputedStyle(element).textDecorationLine.includes("line-through")));
+      return root instanceof HTMLElement && !crossedOut ? root.innerText : undefined;
+    }).catch(() => undefined)
+    : undefined;
 
   const stock = card.getByTestId("show-stock").first();
   const stockButton = stock.getByTestId("show-stock-show-lazy-reveal");
@@ -172,11 +151,10 @@ async function revealCommercialFields(card: Locator): Promise<{
   return { customerPriceLabel, availabilityText };
 }
 
-async function collectKrampSearchCandidates(page: Page): Promise<KrampSearchCandidate[]> {
-  const grid = page.getByTestId("products-overview products-grid");
-  if ((await grid.count()) === 0) return [];
-  const cards = grid.getByTestId("products-item");
-  const count = Math.min(await cards.count(), MAX_PRODUCTS);
+async function collectKrampSearchCandidates(cards: Locator): Promise<KrampSearchCandidate[]> {
+  const ready = await cards.first().waitFor({ state: "visible" }).then(() => true).catch(() => false);
+  if (!ready) return [];
+  const count = Math.min(await cards.count(), KRAMP_MAX_PRODUCTS);
   const candidates: KrampSearchCandidate[] = [];
 
   for (let index = 0; index < count; index += 1) {
@@ -235,21 +213,14 @@ async function extractKrampOffer(
 
   const rows = page.getByTestId("attribute-row");
   await rows.first().waitFor({ state: "visible", timeout: 10_000 });
-  const attributes = new Map<string, string>();
-  for (const text of await rows.allInnerTexts()) {
-    const lines = text.split("\n").map((line) => line.trim()).filter(Boolean);
-    if (lines.length >= 2) attributes.set(lines[0], lines.slice(1).join(" "));
-  }
+  const attributes = parseKrampAttributes(await rows.allInnerTexts());
 
   return parseKrampProduct({
     query,
     url: candidate.url,
-    supplierArticleCode: attributes.get("Codice articolo") || candidate.supplierArticleCode,
+    ...attributes,
+    supplierArticleCode: attributes.supplierArticleCode ?? candidate.supplierArticleCode,
     description: candidate.description,
-    brandLabel: attributes.get("Marchio"),
-    originalCodesLabel: attributes.get("Codice originale"),
-    unitLabel: attributes.get("Unità"),
-    packQuantityLabel: attributes.get("Quantità per confezione"),
     grossPriceLabel: candidate.grossPriceLabel,
     customerPriceLabel: candidate.customerPriceLabel,
     availabilityText: candidate.availabilityText,
@@ -333,36 +304,50 @@ export const krampAdapter: SupplierAdapter = {
       });
 
       const search = await measurePhase(phases, "search_navigation", async () => {
-        const searchUrl = `${KRAMP_SHOP_URL}/search/${encodeURIComponent(query)}`;
-        const response = await activeSearchPage.goto(searchUrl, { waitUntil: "domcontentloaded" });
+        const response = await activeSearchPage.goto(krampSearchUrl(query), { waitUntil: "domcontentloaded" });
         const bodyText = await activeSearchPage.locator("body").innerText().catch(() => "");
         if (isKrampExplicitAccessBlock(response?.status() ?? 0, bodyText)) {
           throw new KrampLookupFailure("access_blocked", "Kramp ha mostrato un blocco di accesso esplicito.");
         }
-        const outcomeHeading = activeSearchPage
-          .getByText(krampSearchOutcomePattern(query), { exact: false })
-          .first();
-        const outcomeVisible = await outcomeHeading
-          .waitFor({ state: "visible", timeout: 15_000 })
-          .then(() => true)
-          .catch(() => false);
-        if (!outcomeVisible) {
+        // Check the rendered text in the page so quote characters in the pattern stay outside Playwright's selector syntax.
+        const headingHandle = await activeSearchPage.waitForFunction(
+          (pattern) => {
+            const main = document.querySelector("main, [role=main]") ?? document.querySelector("#__next") ?? document.body;
+            for (const element of main.querySelectorAll<HTMLElement>('h1, h2, h3, [role="heading"], p, span, div')) {
+              if (!element.textContent || element.textContent.length > 320 ||
+                  !element.getClientRects().length || getComputedStyle(element).visibility !== "visible") continue;
+              const heading = element.innerText.replace(/\s+/gu, " ").trim();
+              if (pattern.test(heading)) return heading;
+            }
+            return null;
+          },
+          krampSearchOutcomePattern(query),
+          { polling: 100 },
+        ).catch(() => undefined);
+        const heading = await headingHandle?.jsonValue();
+        await headingHandle?.dispose();
+        const outcome = heading && classifyKrampSearchHeading(heading, query);
+        if (!outcome) {
           throw new KrampLookupFailure(
             "extraction_error",
             "Kramp non ha mostrato un esito riconoscibile per la ricerca corrente.",
             "search_structure_unrecognized",
           );
         }
-        const outcome = classifyKrampSearchHeading(await outcomeHeading.innerText(), query);
-        if (outcome === "no_matches") return { outcome, candidates: [] as KrampSearchCandidate[] };
-        if (outcome !== "results") {
-          throw new KrampLookupFailure(
-            "extraction_error",
-            "Kramp ha mostrato un esito di ricerca non riconosciuto.",
-            "search_structure_unrecognized",
-          );
+        const cards = activeSearchPage.getByTestId("products-overview products-grid")
+          .getByTestId("products-item").filter({ visible: true });
+        if (outcome === "no_matches") {
+          const empty = await cards.first().waitFor({ state: "hidden" }).then(() => true).catch(() => false);
+          if (!empty) {
+            throw new KrampLookupFailure(
+              "extraction_error",
+              "Kramp ha mostrato un avviso di ricerca vuota con schede prodotto ancora visibili.",
+              "search_structure_unrecognized",
+            );
+          }
+          return { outcome, candidates: [] };
         }
-        return { outcome, candidates: await collectKrampSearchCandidates(activeSearchPage) };
+        return { outcome, candidates: await collectKrampSearchCandidates(cards) };
       });
       if (search.outcome === "no_matches") {
         return complete(

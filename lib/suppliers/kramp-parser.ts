@@ -12,6 +12,7 @@ export interface KrampProductSnapshot {
   description: string;
   brandLabel?: string;
   originalCodesLabel?: string;
+  alternativeCodesLabel?: string;
   unitLabel?: string;
   packQuantityLabel?: string;
   grossPriceLabel?: string;
@@ -19,6 +20,52 @@ export interface KrampProductSnapshot {
   availabilityText?: string;
   imageUrl?: string;
   retrievedAt: string;
+}
+
+const AMOUNT = String.raw`(?:\d{1,3}(?:\.\d{3}){1,3}|\d{1,12})(?:,\d{1,2})?`;
+const PRICE = new RegExp(
+  String.raw`^(?:(?:prezzo\s+)?(lordo|netto)\s*:?\s*)?((?:€|EUR)\s*${AMOUNT}|${AMOUNT}\s*(?:€|EUR))(?:\s+(lordo|netto))?$`,
+  "iu",
+);
+
+export function krampPriceLabel(value: unknown, label: "lordo" | "netto"): string | undefined {
+  if (typeof value !== "string" || value.length > 64) return undefined;
+  const match = PRICE.exec(value.replace(/\s+/gu, " ").trim());
+  if (!match || (match[1] && match[1].toLowerCase() !== label) || (match[3] && match[3].toLowerCase() !== label)) {
+    return undefined;
+  }
+  return match[2];
+}
+
+function parseKrampMoney(value: unknown, label: "lordo" | "netto") {
+  const displayed = krampPriceLabel(value, label);
+  if (!displayed) return undefined;
+  const amount = displayed.replace(/€|EUR/iu, "").replace(/\./g, "");
+  const money = parseItalianMoney(amount);
+  return money && { ...money, displayed };
+}
+
+export function parseKrampAttributes(rowTexts: string[]) {
+  const attributes = new Map<string, string>();
+  const originals: string[] = [];
+  const alternatives: string[] = [];
+  for (const row of rowTexts) {
+    const [label, ...lines] = row.split("\n").map(line => normalizeWhitespace(line)).filter(Boolean);
+    if (!label || lines.length === 0) continue;
+    const key = label.replace(/:$/, "").trim().toLowerCase();
+    const value = lines.join(" ");
+    if (/^codic[ei] original[ei]$/.test(key)) originals.push(value);
+    else if (/^codic[ei] alternativ[oi]$/.test(key)) alternatives.push(value);
+    else attributes.set(key, value);
+  }
+  return {
+    supplierArticleCode: attributes.get("codice articolo"),
+    brandLabel: attributes.get("marchio"),
+    originalCodesLabel: originals.join(" ") || undefined,
+    alternativeCodesLabel: alternatives.join(" ") || undefined,
+    unitLabel: attributes.get("unità"),
+    packQuantityLabel: attributes.get("quantità per confezione"),
+  };
 }
 
 function determineMatch(snapshot: KrampProductSnapshot, references: string[]): MatchKind {
@@ -30,7 +77,7 @@ function determineMatch(snapshot: KrampProductSnapshot, references: string[]): M
 }
 
 function parsePackQuantity(label?: string): number | undefined {
-  const match = normalizeWhitespace(label ?? "").match(/^(\d+)\s*(?:pz\.?|pezzi?)?$/i);
+  const match = normalizeWhitespace(label ?? "").match(/^(\d+)\s*(?:pz\.?|pezz[oi])?$/i);
   if (!match) return undefined;
   const quantity = Number(match[1]);
   return Number.isSafeInteger(quantity) && quantity > 0 ? quantity : undefined;
@@ -41,14 +88,11 @@ export function parseKrampProduct(snapshot: KrampProductSnapshot): Offer | undef
   const description = normalizeWhitespace(snapshot.description);
   if (!supplierArticleCode || !description) return undefined;
 
-  const manufacturerReferences = snapshot.originalCodesLabel
-    ? splitReferences(snapshot.originalCodesLabel)
-    : [];
+  const manufacturerReferences = splitReferences([snapshot.originalCodesLabel, snapshot.alternativeCodesLabel].filter(Boolean).join(" "));
   const packQuantity = parsePackQuantity(snapshot.packQuantityLabel);
   const unitLabel = snapshot.unitLabel ? normalizeWhitespace(snapshot.unitLabel) : undefined;
-  const customerPrice = snapshot.customerPriceLabel
-    ? parseItalianMoney(snapshot.customerPriceLabel)
-    : undefined;
+  const listPrice = parseKrampMoney(snapshot.grossPriceLabel, "lordo");
+  const customerPrice = parseKrampMoney(snapshot.customerPriceLabel, "netto");
   const availabilityText = snapshot.availabilityText
     ? normalizeWhitespace(snapshot.availabilityText)
     : undefined;
@@ -68,9 +112,7 @@ export function parseKrampProduct(snapshot: KrampProductSnapshot): Offer | undef
     classification: "unknown",
     classificationLabel: "Non dichiarata dal fornitore",
     matchKind: determineMatch(snapshot, manufacturerReferences),
-    listPrice: snapshot.grossPriceLabel
-      ? parseItalianMoney(snapshot.grossPriceLabel)
-      : undefined,
+    listPrice,
     customerPrice,
     vatTreatment: "unknown",
     vatLabel: "Non verificata",
@@ -87,12 +129,10 @@ export function parseKrampProduct(snapshot: KrampProductSnapshot): Offer | undef
     retrievedAt: snapshot.retrievedAt,
     incompleteFields,
     rawLabels: {
-      ...(snapshot.grossPriceLabel
-        ? { "Prezzo lordo mostrato": normalizeWhitespace(snapshot.grossPriceLabel) }
-        : {}),
-      ...(snapshot.customerPriceLabel
-        ? { "Prezzo netto mostrato": normalizeWhitespace(snapshot.customerPriceLabel) }
-        : {}),
+      ...(listPrice ? { "Prezzo lordo mostrato": listPrice.displayed } : {}),
+      ...(customerPrice ? { "Prezzo netto mostrato": customerPrice.displayed } : {}),
+      ...(snapshot.originalCodesLabel ? { "Codice originale": normalizeWhitespace(snapshot.originalCodesLabel) } : {}),
+      ...(snapshot.alternativeCodesLabel ? { "Codice alternativo": normalizeWhitespace(snapshot.alternativeCodesLabel) } : {}),
       ...(snapshot.unitLabel ? { "Unità": unitLabel ?? "" } : {}),
       ...(snapshot.packQuantityLabel
         ? { "Quantità per confezione": normalizeWhitespace(snapshot.packQuantityLabel) }

@@ -49,8 +49,9 @@ assert(!manifest.content_scripts, "Supplier code must only be injected into owne
 if (mode === "pilot") {
   assert(JSON.stringify([...(manifest.optional_permissions ?? [])].sort()) === '["scripting","webRequest"]',
     "The pilot must only declare the two optional lookup permissions.");
-  assert(JSON.stringify(manifest.optional_host_permissions) === '["https://www.tecnogarden.com/*"]',
-    "The pilot must only request optional access to the Tecno Garden origin.");
+  assert(JSON.stringify([...(manifest.optional_host_permissions ?? [])].sort()) ===
+    '["https://errezetagarden.com/*","https://www.granit-parts.it/*","https://www.kramp.com/*","https://www.tecnogarden.com/*"]',
+  "The pilot must only request optional access to the four implemented supplier origins.");
   const expectedMatches = config.allowedAppOrigins.map((origin) => `${origin}/*`).sort();
   const actualMatches = [...(manifest.externally_connectable?.matches ?? [])].sort();
   assert(

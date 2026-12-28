@@ -37,7 +37,7 @@ export function classifyErrezetaSearchEvidence(input: {
 }): SearchEvidence {
   if (input.currentQuery?.trim() !== input.expectedQuery.trim()) return "unrecognized";
   if (input.resultCount > 0) return "results";
-  return /\b(nessun|nessuno|non (?:abbiamo )?trovat|0 prodotti)\b/i.test(input.noResultsText ?? "")
+  return /\b(?:nessun[oa]?|0|non abbiamo trovato(?: alcun[oi]?)?|non ci sono)\s+(?:prodott[oi]|articol[oi]|risultat[oi])\b/i.test(input.noResultsText ?? "")
     ? "no_matches"
     : "unrecognized";
 }

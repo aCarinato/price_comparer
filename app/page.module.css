@@ -101,7 +101,7 @@
 .resultsHeader > span { margin-top: 8px; color: #7a837d; font-size: 12px; }
 .supplierStatus { display: flex; gap: 8px 18px; flex-wrap: wrap; margin: 14px 0; padding: 12px 14px; border-left: 3px solid #4a8d66; background: #eaf3ec; font-size: 13px; }
 .supplierStatus span { color: #536058; }
-.supplierStatus.partial { border-color: #c48b27; background: #fbf3df; }
+.supplierStatus.partial, .supplierStatus.access_unverified { border-color: #c48b27; background: #fbf3df; }
 .supplierStatus.login_required, .supplierStatus.timeout, .supplierStatus.access_blocked, .supplierStatus.navigation_error, .supplierStatus.extraction_error, .supplierStatus.configuration_error, .supplierStatus.agent_error { border-color: #bf5749; background: #fbecea; }
 .runMetadata { display: flex; flex-wrap: wrap; gap: 8px 18px; margin: -6px 0 14px; color: #667168; font-size: 11px; }
 .offerList { display: grid; gap: 16px; }

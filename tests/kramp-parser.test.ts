@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { parseKrampProduct } from "../lib/suppliers/kramp-parser";
+import { krampPriceLabel, parseKrampAttributes, parseKrampProduct } from "../lib/suppliers/kramp-parser";
 
 test("preserva prezzi Kramp e non deduce IVA o natura del prodotto", () => {
   const offer = parseKrampProduct({
@@ -11,7 +11,7 @@ test("preserva prezzi Kramp e non deduce IVA o natura del prodotto", () => {
     brandLabel: "Briggs & Stratton",
     originalCodesLabel: "698369",
     unitLabel: "Ciascuno",
-    packQuantityLabel: "1 pz.",
+    packQuantityLabel: "1 pezzo",
     grossPriceLabel: "6,34 €",
     customerPriceLabel: "3,45 €",
     availabilityText: "Disponibile a magazzino",
@@ -27,6 +27,48 @@ test("preserva prezzi Kramp e non deduce IVA o natura del prodotto", () => {
   assert.equal(offer.matchKind, "exact_reference");
   assert.equal(offer.packQuantity, 1);
   assert.equal(offer.priceBasis, "unknown");
+});
+
+test("Kramp mantiene i suffissi dei codici originali e alternativi e le unità della confezione", () => {
+  const attributes = parseKrampAttributes([
+    "Codice articolo\n0135061504/0", "Codici originali:\n135061504/0\n35061504/0LC",
+    "Codice originale\n35061504-1", "Codici alternativi\n35061504LC, 0135061504/0", "Unità\nConfezione",
+    "Quantità per confezione\n6 pezzi", "Quantità\n99",
+  ]);
+  const offer = parseKrampProduct({
+    ...attributes,
+    url: "https://www.kramp.com/shop-it/it/p/cinghia--1350615040",
+    query: "35061504",
+    supplierArticleCode: attributes.supplierArticleCode ?? "",
+    description: "Cinghia",
+    retrievedAt: "2026-12-28T15:00:00.000Z",
+  });
+  assert.ok(offer);
+  assert.equal(offer.supplierArticleCode, "0135061504/0");
+  assert.deepEqual(offer.manufacturerReferences, ["135061504/0", "35061504/0LC", "35061504-1", "35061504LC", "0135061504/0"]);
+  assert.equal(offer.matchKind, "uncertain");
+  assert.equal(offer.packQuantity, 6);
+  assert.equal(offer.priceBasis, "unknown");
+  assert.match(offer.priceBasisLabel, /unità fornitore: Confezione/);
+});
+
+test("Kramp accetta il prezzo lordo e netto isolato e scarta quantità e importi ambigui", () => {
+  const base = {
+    url: "https://www.kramp.com/shop-it/it/p/cinghia--1350615040",
+    query: "35061504",
+    supplierArticleCode: "1350615040",
+    description: "Cinghia",
+    grossPriceLabel: "1.234 € Lordo",
+    retrievedAt: "2026-12-28T15:00:00.000Z",
+  };
+  const offer = parseKrampProduct({ ...base, customerPriceLabel: "Prezzo netto: EUR 999,50" });
+  assert.equal(offer?.listPrice?.minorUnits, 123400);
+  assert.equal(offer?.customerPrice?.minorUnits, 99950);
+  assert.equal(offer?.listPrice?.displayed, "1.234 €");
+  for (const invalid of ["Quantità 6", "6 pz. 18,10 €", "18,10 € 20,00 €", "Lordo: 20,00 €", "da 10,20 €"]) {
+    assert.equal(krampPriceLabel(invalid, "netto"), undefined);
+    assert.equal(parseKrampProduct({ ...base, customerPriceLabel: invalid })?.customerPrice, undefined);
+  }
 });
 
 test("riconosce compatibilità e confezione senza inventare il prezzo unitario", () => {

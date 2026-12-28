@@ -1,4 +1,5 @@
 export type SupplierId = "tecnogarden" | "errezeta" | "kramp";
+export type ResultSupplierId = SupplierId | "granit";
 export type LookupMethod = "deterministic" | "agent";
 export type AgentModel = "gpt-6.1-terra" | "gpt-6-astra";
 
@@ -18,7 +19,7 @@ export interface Money {
 }
 
 export interface Offer {
-  supplier: SupplierId;
+  supplier: ResultSupplierId;
   supplierName: string;
   supplierArticleCode: string;
   manufacturerReferences: string[];
@@ -47,6 +48,7 @@ export type SupplierResultStatus =
   | "success"
   | "no_matches"
   | "login_required"
+  | "access_unverified"
   | "timeout"
   | "access_blocked"
   | "navigation_error"
@@ -77,6 +79,7 @@ export type LookupDiagnosticCode =
   | "product_extraction_failed"
   | "browser_unavailable"
   | "extension_permission_denied"
+  | "extension_access_unverified"
   | "extension_tab_closed"
   | "extension_tab_released"
   | "navigation_failed"
@@ -114,6 +117,10 @@ export interface SupplierLookupResult {
   run?: LookupRunMetadata;
 }
 
+export type DisplaySupplierLookupResult = Omit<SupplierLookupResult, "supplier"> & {
+  supplier: ResultSupplierId;
+};
+
 export interface LookupOptions {
   signal?: AbortSignal;
   timeoutMs?: number;
@@ -132,7 +139,7 @@ export interface AgentSupplierAdapter extends SupplierAdapter {
 
 export interface SearchResponse {
   query: string;
-  results: SupplierLookupResult[];
+  results: DisplaySupplierLookupResult[];
   startedAt: string;
   completedAt: string;
 }

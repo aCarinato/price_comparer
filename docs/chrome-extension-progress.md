@@ -228,3 +228,236 @@ The side-by-side comparison covers one reference. Direct supplier-page verificat
 | Kramp | Existing Playwright | Existing parser and outcome tests | Historical Playwright baseline | Pending | Pending | Chrome connector and suffix boundary belong to Phase 5. |
 
 Phase 2 ends with the verified Tecno Garden single-search workflow.
+
+## Phase 3 — Granit feasibility, 2026-12-28
+
+**Authenticated foreground lookup confirmed.** The operator's `0.3.4` lookup for `698369` returned nine offers in 4.8 seconds and showed prices, VAT, sales units and availability for both cards in the screenshot. The earlier Playwright check encountered a repeated Cloudflare/Turnstile restriction.
+
+### Initial pilot `0.3.0`
+
+- Pilot `0.3.0` adds the development-only **Verifica Granit in Chrome (test)** action for one validated reference. It uses the current Chrome profile and one inactive extension-created tab. Granit remains absent from the Playwright registry, access manager, batch route and AI agents.
+- Granit requests only optional `scripting` plus `https://www.granit-parts.it/*`. It does not request cookies, browsing history or Granit request observation. The pilot manifest still declares optional `webRequest` because the preserved Tecno Garden connector needs it, but the Granit permission request does not include it. A Chromium fixture completed Granit with `webRequest` present only as an ungranted optional permission.
+- The connector requires positive visible account evidence before submitting the site's own search form. An explicit login control or password form returns `login_required`; absence of both reliable account evidence and a login prompt returns the new `access_unverified` status without searching. Cloudflare/Turnstile, CAPTCHA or explicit access-denial evidence returns `access_restricted` immediately, with no retry or challenge interaction. Search-control, fresh-result, parsing and navigation failures remain technical outcomes and are not relabelled as authentication or restriction failures.
+- A permitted run submits only the operator's bounded reference, requires a new document or changed result fingerprint plus the current query, and accepts only a positive empty message or validated same-origin product links. Product pages are read sequentially. The parser preserves supplier code and references, separates list and customer prices, records VAT, brand, packaging and availability only when visible, and keeps classification and price basis unknown without evidence. URLs lose query strings and fragments before messaging; page text, cookies, tokens and credentials are never returned.
+- Restriction, login, unverified-access and technical results render through the existing result area. Granit failures include an **Apri Granit** manual link. A restriction tells the operator not to retry the challenge. A successful response uses the existing offer cards and **Metodo: Estensione Chrome**.
+- The Phase 2 tab checks were extracted into a small owned-tab lifecycle helper used by both connectors. It creates only inactive tabs, releases a tab if the user activates it or it leaves the allowed workflow, never navigates or closes a pre-existing tab, and closes a still-owned tab at a terminal result. The Tecno Garden browser suite passed unchanged after this extraction.
+
+### Initial offline verification
+
+Environment remained macOS 26.7.3 x64, Node 22.12.0 and npm 11.6.2. The installed Next.js 16.5.3 Server/Client Component, TypeScript and Image documentation was consulted for the touched client boundary and same-origin Granit image configuration.
+
+| Check | Observed outcome |
+|---|---|
+| `npm run typecheck`, `npm run lint` | Pass. |
+| `npm test` | Pass; 41/41 tests. Five Granit tests cover request and reply validation, origin/path restrictions, price-label isolation, status distinctions and commercial parsing. Existing Tecno Garden, Errezeta, Kramp, normalization and API helper tests remain green. |
+| `npm run extension:check` | Pass; WXT type preparation and strict extension-local TypeScript. |
+| `npm run extension:test` | Pass; 19/19 focused extension protocol, client, Tecno Garden and Granit tests. |
+| `npm run extension:build` | Pass. Pilot `0.3.0`, stable ID `iecaedgjnjaihdmjignbdnkkbkemnmkd`, two loopback origins, empty required permissions, optional `scripting`/`webRequest`, and exactly the Tecno Garden and Granit optional hosts. The emitted bundle contains no Node.js, Playwright or OpenAI references. |
+| `npm run extension:test:browser` | Pass; 19 DNS-disabled synthetic Chromium cases in total. The 11 preserved Tecno Garden cases cover permissions, results, form redirect, mismatched request, empty/stale/login/restriction/redirect/tab activation. Eight Granit cases cover permission without a gesture, a complete parsed lookup, confirmed empty result, login required, access unverified, explicit restriction and tab activation. Existing tabs remained open; owned tabs were cleaned up or deliberately released. |
+| `npm run extension:build:production` | Pass. The 1.80 kB production output retains the stable ID but has no external origins, permissions, optional permissions or supplier hosts. |
+| `NEXT_TELEMETRY_DISABLED=1 npm run build` | Pass with Next.js 16.5.3. The home page remains static and the three existing local API routes remain dynamic. No route or supplier operation ran during the build. |
+
+The first Chromium launch inside the managed sandbox ended with the same macOS browser-process restriction seen in earlier phases. The fixture passed after the narrowly approved browser launch. A first synthetic redirect case that aborted the destination before Chrome committed a URL produced a technical timeout rather than a tab-release event; that artificial case was removed from the Granit-specific list because the shared owner already has the preserved Tecno Garden redirect case. Granit still tests user activation and all supplier-specific terminal states.
+
+### Operator check and repair in `0.3.1`
+
+On 28 December 2026 the operator showed the authenticated **Il Mio GRANIT** menu on `/e/home` and nine results for `698369` on `/e/search?q=698369`. The app reported **Accesso da verificare** after 3.1 seconds. Pilot `0.3.0` expected a visible sign-out control. A synthetic account menu based on the screenshot reproduced that status before the connector sent a search.
+
+Pilot `0.3.1` recognizes the visible account badge and opens the storefront's observed search URL in its owned tab after confirming the session. It verifies the new page's heading against the requested reference and reads the displayed cards. The parser captures **Codice**, **Rif. orig.**, the labeled **Lordo** and **Netto** amounts, VAT wording, sales unit and availability. Quantity tiers stay separate from the displayed prices. A validated product link opens the product. Cards with no recognized product link open the same supplier results. Login and restriction checks run on the home and results pages. The account badge is reduced to an access flag inside the extension.
+
+`npm test` passed 42 tests and `npm run extension:test` passed 20. Both type checks, lint, both extension builds and the Next.js production build passed. The DNS-disabled Chromium suite passed 23 scenarios, including 12 for Granit. It covers the new account menu, result cards, partial coverage, missing net prices, a mismatched results heading and restrictions on either page.
+
+### Live result and extraction follow-up in `0.3.2`
+
+In the operator's 28 December 2026 screenshots, `0.3.1` returned Granit products for `698369` in 4.1 seconds with **Risultato parziale** and an observed supplier count of nine. The app showed reference `698369` for articles `33270302` and `715698369`. Their prices and availability were blank in the app even though the supplier displayed both prices, VAT wording, a sales unit and stock. The pack `7154216` appeared in the app with its subtitle as the name. Granit also showed **da richiedere** for `17587698369` and **non più fornibile** for `4004698369`. The screenshots confirm authentication, navigation and product identity for this trial. They show partial field coverage.
+
+Pilot `0.3.2` uses each displayed article code to locate its card across columns and allows a short settling period for prices and stock. It preserves spaced codes and references, recognizes sales units marked **UP: Conf.**, and carries through Granit's request and discontinued stock labels. An explicitly unpriced card keeps an unknown price and the supplier's stock label. The displayed pack quantity is recorded with price basis left unverified.
+
+`npm test` passed 43 tests and `npm run extension:test` passed 21. The 25 DNS-disabled Chromium scenarios include both new Granit regressions for separate commercial columns and delayed commercial fields. Type checks, lint, both extension builds and the Next.js production build also passed.
+
+### Operator retest and diagnostic in `0.3.3`
+
+The operator's 28 December 2026 retest at 16:53 returned nine cards with **Risultato parziale** and **Estrazione prodotti parziale (9)**. It showed the full title of `7154216` and the grouped references of `4004698369`. The visible cards still reported missing prices, VAT, sales units, stock and images. The screenshots establish the discrepancy and leave the structure of the rendered commercial fields unverified.
+
+Pilot `0.3.3` takes one read-only sample in the same authenticated working document when the lookup returns products that can have prices and every price is missing. The service worker's **[Granit] Dati commerciali** line contains the product count, the tab visibility flag, fixed label markers for page and card text and open shadow roots, and a visible-frame flag. A `null` layout indicates that the sample was unavailable. The same-document check ties the report to the lookup, and the Granit permission request remains limited to `scripting` and the Granit host.
+
+Type checks, lint, 43 project tests and both extension builds passed. The DNS-disabled Chromium suite passed all 27 scenarios, including 16 for Granit. The new cases check the fixed markers for page, card and open-shadow text and confirm the diagnostic when the labels are absent. They verify that the sample uses the existing results document with the same two supplier navigations and that the owned tab closes normally. The production bundle excludes the diagnostic.
+
+### Foreground comparison in `0.3.4`
+
+The operator supplied the `0.3.3` worker diagnostic for `698369`. It reported nine products, `tabHidden: true`, empty card and open-shadow label lists, `pageLabels: ["vat"]` and `visibleIframe: false`. The VAT marker is general page evidence with no product association. That sample leaves open whether the missing price and stock fields depend on tab visibility.
+
+The development app offers **Verifica Granit in scheda visibile (test)** with pilot `0.3.4`. It requests one foreground lookup of the entered reference in a newly opened Granit tab with the app tab as its opener. The lookup checks login, restrictions and the requested query before collecting data. Switching to another tab in the same window or opening a different reference releases the working tab. When every expected price is missing, the results stay open for inspection and the worker logs the diagnostic. The original lookup request continues to support background use. The Granit permission request covers `scripting` and the Granit host. [Chrome Tabs API](https://developer.chrome.com/docs/extensions/reference/api/tabs#method-create)
+
+Type checks, lint, 43 project tests, both extension builds and the Next.js production build passed. All 33 DNS-disabled Chromium scenarios passed, including 22 for Granit. The synthetic search returned prices, VAT, sales units and availability when the working tab was selected. It used Chrome's active-tab state because headless Playwright emulates document focus. Other cases covered a foreground result with missing prices, a restriction, switching away and a changed query.
+
+### Live confirmation and title fix in `0.3.5`
+
+The operator's 28 December 2026 screenshot at 17:26 showed **Ricerca completata** for the `0.3.4` foreground run. The app returned nine offers in 4.8 seconds. The two pictured articles, `33270302` and `715698369`, showed both prices, VAT and shipping excluded, a sales unit of one and immediate stock. Those commercial fields matched the earlier supplier screenshot. The first card showed its photo and used the Service-Order promotion message as its title. The second showed its product title with an image placeholder.
+
+Pilot `0.3.5` excludes the observed promotion text when choosing titles. When the product photo and title have separate links to the same product within a card, the reader can use the photo link as well. The controlled foreground fixture reproduces the promotion link and verifies the product title, product link, image URL and commercial fields. The title fix awaits a live comparison.
+
+Type checks, lint, all 43 project tests, both extension builds and all 33 DNS-disabled Chromium scenarios passed for `0.3.5`.
+
+### Zero-result return to the app in `0.3.6`
+
+In the operator's 28 December 2026 screenshot for `182004340/10`, the active Granit tab showed zero results, a message beginning **La ricerca purtroppo non ha prodotto risultati**, a contact form and a recommendations section. The previous empty-state check accepted the sentence without **purtroppo**, which left this page waiting for a recognized result.
+
+Pilot `0.3.6` recognizes the displayed message. A heading for the requested code with an explicit zero count and the empty-result message completes the lookup before it reads any recommendation cards. For a foreground lookup, the extension selects the initiating app tab in the same window and closes the temporary tab. The app displays **Nessun risultato**. The foreground Chromium fixture covers the observed wording, the slash in the reference, a form and a recommendation, and checks return to the original app tab with another tab open.
+
+Type checks, lint, all 43 project tests, both extension builds and all 34 DNS-disabled Chromium scenarios passed for `0.3.6`. The live zero-result retest is pending.
+
+### Supplier-chosen alternative results in `0.3.7`
+
+In the operator's 28 December 2026 screenshots, Granit kept `35061504` in the URL and displayed a notice that it had searched for `35061508`, with two STIGA belt cards below. The app reported that Chrome had released the working tab. The reader previously expected the standard results heading and could not confirm the alternative-results notice.
+
+Pilot `0.3.7` accepts the notice when it names the requested code and a different valid search code. It reads the offers from that page, then returns to the initiating app tab after a completed foreground lookup. The results keep the requested code, explain which alternative Granit used and display its cards as **Corrispondenza da verificare**. The fixture checks the two distinct cards, their commercial fields, the original app tab and rejection of a notice for a different request. The lookup sends one supplier search for the requested code.
+
+Type checks, lint, all 44 project tests, both extension builds, the Next.js build and all 36 DNS-disabled Chromium scenarios passed for `0.3.7`. The live alternative-results retest is pending.
+
+### Exact manual validation
+
+1. In `chrome://extensions/`, reload the built **Ricambi Chiari** pilot or load `/Users/alessandrocarinato/Documents/Projects/price_comparer/extension/.output/chrome-mv3-pilot`. Confirm ID `iecaedgjnjaihdmjignbdnkkbkemnmkd` and version `0.3.7`.
+2. To capture the diagnostic, open the **service worker** link on the extension card and keep its **Console** open. Confirm Granit shows **Il Mio GRANIT** in the same Chrome profile and refresh the app at `http://localhost:3000`.
+3. Enter `698369` and click **Verifica Granit in scheda visibile (test)**. Grant the Granit site prompt if shown and leave the new tab selected during the lookup. If all prices are blank in the app, check whether the Granit tab left open shows **Lordo** and **Netto** for `33270302` and copy the **[Granit] Dati commerciali** line.
+4. Verify the app shows **GRANIT Filtro aria** for `33270302` and compare the price labels, VAT and stock. Check the pack of six for `7154216`, the image for `715698369`, and the stock labels on `17587698369` and `4004698369`.
+5. Search for `182004340/10` from the app. When Granit confirms zero results, verify the working tab closes, the app regains focus and the Granit status reads **Nessun risultato**.
+6. Search for `35061504` from the app. If Granit reports `35061508` as its alternative, verify Chrome returns to the app with both offers, the notice naming both codes and **Corrispondenza da verificare** on the cards.
+7. If **Accesso richiesto** appears, use **Apri Granit** and sign in at the portal. For **Accesso da verificare** or a technical error, note the **Esito tecnico** code and whether **Il Mio GRANIT** is visible. If **Accesso bloccato** appears, end the extension trial and use the manual link.
+8. Confirm pre-existing tabs stayed open on their original pages. On the extension's **Dettagli** page, revoke Granit site access and refuse the next prompt. Confirm that the refusal stops before the Granit working tab opens.
+
+### Supplier matrix
+
+| Supplier | Implemented | Offline tests | Live authenticated | Repeated reliability | Windows | Limitations |
+|---|---|---|---|---|---|---|
+| Tecno Garden | Playwright, experimental agent, and single Chrome lookup | Existing suites plus all 11 controlled Chrome cases passed again after shared tab-owner extraction | Chrome previously returned three offers for `698369`; operator confirmed parity with Playwright | Pending | Pending | Direct VAT/package evidence and desktop permission refusal/revocation remain open. |
+| Granit Parts | Single Chrome foreground lookup with supplier alternatives in pilot `0.3.7` | Protocol/parser tests and 25 DNS-disabled Chromium scenarios passed | `0.3.4` returned nine offers for `698369` in 4.8 seconds. Prices, VAT, sales units and stock matched the supplier for the two pictured articles. | Pending | Pending | The alternative and zero-result returns, title fix and image coverage await live comparison. Playwright historically encountered a Cloudflare restriction. |
+| Errezeta Garden | Existing Playwright and experimental agent | Existing parser and evidence tests still pass | Historical Playwright baseline only | Pending | Pending | Chrome connector belongs to Phase 4 and was not started. |
+| Kramp | Existing Playwright | Existing parser and outcome tests still pass | Historical Playwright baseline only | Pending | Pending | Chrome connector and suffix boundary belong to Phase 5 and were not started. |
+
+Phase 3 stopped after the Granit pilot.
+
+## Phase 4 — Errezeta Garden, 2026-12-28
+
+**Single Chrome lookup implemented in pilot `0.4.0`. The operator confirmed two authenticated Chrome searches.** In development, **Cerca Errezeta Garden in Chrome (test)** submits one validated reference via protocol 1 and renders results in the existing Italian offer cards. The lookup requests `scripting` and `https://errezetagarden.com/*`, then reuses one inactive tab created for that lookup. A completed lookup closes its owned tab. Chrome leaves the tab open if the operator takes it over. The app supplies **Apri Errezeta Garden** for access and navigation problems.
+
+The connector uses the storefront search route and detail selectors recorded by the Playwright adapter. It checks for visible signed-in account evidence on the home, results and detail pages. The authenticated detail's regular and current prices feed the existing Errezeta parser as separate fields. A displayed list price survives a missing customer price, with a partial result. Visible login evidence returns **Accesso richiesto** and clears the lookup's buffered offers. A confirmed zero result requires the current query, an empty listing and an explicit notice. A restriction ends the lookup and offers the normal portal link.
+
+Chrome follows validated pagination for the same query and keeps distinct product and numeric `id_product_attribute` URLs. For a listed variant, a different SKU on the detail page makes that offer unverified and the result partial. The parser preserves supplier codes, manufacturer references, displayed VAT wording, availability and an explicit pack size. Price basis remains unknown when the supplier gives a quantity without declaring the basis. The Playwright and experimental agent entry points still use the same Errezeta parser. The shared Errezeta empty-state check also recognizes the Italian wording **Non abbiamo trovato prodotti**. The production extension retains its isolated manifest.
+
+### Offline verification
+
+Checks used macOS 26.7.3, Node 22.12.0 and npm 11.6.2. The installed Next.js 16.5.3 Server and Client Components guide and Image documentation were consulted before editing the app. Supplier checks use synthetic storefronts and a temporary Chromium profile.
+
+| Check | Observed outcome |
+|---|---|
+| `npm test` and `npm run extension:test` | 49 project tests and 27 extension tests passed. Errezeta coverage includes authorized senders, URL and price validation, distinct variants, shared parsing, packaging, and separate empty and login outcomes. |
+| `npm run typecheck`, `npm run lint`, `npm run extension:check` | Passed the app and strict extension-local checks. |
+| `npm run extension:build`, `npm run extension:build:production` | Pilot `0.4.0`, stable ID `iecaedgjnjaihdmjignbdnkkbkemnmkd`, two loopback origins and the three scoped optional supplier hosts. The production manifest has no external origins, permissions or supplier hosts. |
+| `npm run extension:test:browser:errezeta` | 13 DNS-disabled Chromium cases passed. They cover permission without a gesture, two offers across pages with a delayed customer price and pack of six, a missing customer price, a variant/SKU mismatch, public retail and unverified access, expiry on results and after the first detail, confirmed empty and stale results, HTTP 403, a visible challenge and tab takeover. The fixture checks one owned tab and cleanup. |
+| `npm run extension:test:browser` | All 49 controlled Chromium scenarios passed on rerun: 11 Tecno Garden, 25 Granit and 13 Errezeta. The first combined run timed out while waiting for the Granit tab in the takeover scenario. |
+| Next.js development app with the built pilot | Passed a Chromium smoke check with the session API and supplier pages stubbed. The real button accepted one code, rendered both prices and pack quantity, showed the login interruption with a portal link, and displayed the separate confirmed empty state. |
+| `NEXT_TELEMETRY_DISABLED=1 npm run build` | Passed. Next.js 16.5.3 generated the static home page and retained the three dynamic local API routes. |
+
+### Operator verification, 28 December 2026
+
+| Reference | Chrome result | Comparison with signed-in Errezeta |
+|---|---|---|
+| `35061504` | One offer in 5.0 s, SKU `GG135061504/0`. | The card matched the detail page's SKU, description, photo, compatible codes `640077` and `680079`, list and customer prices, **Tasse escluse** and **DISPONIBILE**. The app showed **Corrispondenza da verificare** for the requested reference. |
+| `182004340/1` | Three offers in 6.2 s, SKUs `150507`, `GG182004340/1` and `150508`. | The three SKUs and descriptions matched Errezeta's search suggestions. The app displayed list and customer prices, stock and **Tasse escluse** for all three. Comparing those fields against the supplier detail pages remains open. |
+
+The app marked packaging and price basis **Non verificata** on the pictured offers. The belt page showed an order quantity of one in the picker. Pack size and price basis remain open for live verification.
+
+### Manual comparison for `35061504`
+
+The 29 October 2026 Playwright run recorded one Errezeta offer for this code, with list and customer prices, stock and **Tasse escluse**. The operator later confirmed the Chrome card against the supplier detail page. A current same-account Playwright comparison remains pending.
+
+1. Reload the unpacked pilot in `chrome://extensions/` from `extension/.output/chrome-mv3-pilot`. Refresh the development app and confirm version `0.4.0` and protocol `1`.
+2. Sign in at Errezeta Garden in that Chrome profile. Search for `35061504` on the portal and open the detail page for each listed offer. Note the SKU and variant, references, displayed list and customer prices, VAT, pack quantity and declared price basis, plus the stock wording. [Errezeta Garden](https://errezetagarden.com/)
+3. Enter only `35061504` in the app and click **Cerca Errezeta Garden in Chrome (test)**. Grant Errezeta site access if prompted. Leave the working tab in the background. Record the status, offer count and duration shown under **Metodo: Estensione Chrome**, and compare each card to the portal by SKU and variant.
+4. Verify the Playwright login for the same account in **Gestione accessi**. With only Errezeta Garden selected, choose **Adapter deterministico** and click **Cerca offerte** for `35061504`. Compare all three views side by side. Record which SKU or field differs, the execution order and the capture times. Keep account-specific amounts in the local comparison.
+5. In a separate public or signed-out Chrome session, inspect any visible retail price and repeat the extension attempt. Confirm **Accesso richiesto** and **Apri Errezeta Garden** when the portal shows a login prompt. With a valid session, test a code Errezeta explicitly reports as empty and check for **Nessun risultato**. Use an item with explicitly declared packaging for the live pack check.
+
+### Limitations and remaining checks
+
+- Live checks still pending include same-account Playwright parity, signed-out or expired access, an explicitly empty code, and an item with declared packaging and price basis. Desktop permission refusal and mid-run revocation also remain pending.
+- The pilot reads displayed HTML and recognizes standalone Italian euro labels. Variants identified only by fragments or interactive selectors require a manual check. The lookup is bounded to 10 search pages, 50 product URLs and 60 seconds. A price with an unverified basis cannot be treated as a per-unit price.
+- Repeated reliability and Windows checks remain pending. The next verification is the Errezeta comparison above.
+
+### Current supplier matrix
+
+| Supplier | Implemented | Offline tests | Live authenticated | Repeated reliability | Windows | Limitations |
+|---|---|---|---|---|---|---|
+| Tecno Garden | Playwright, experimental agent, single Chrome lookup | Existing parser and Chromium fixtures | `698369` returned three Chrome offers. Operator confirmed Playwright parity. | Pending | Pending | Direct VAT/package evidence and desktop permissions. |
+| Granit Parts | Single Chrome foreground lookup with supplier alternatives | Existing parser and Chromium fixtures | `698369` returned nine Chrome offers. Operator confirmed fields on two pictured articles. | Pending | Pending | Live alternative and empty returns, title and image coverage. |
+| Errezeta Garden | Playwright, experimental agent, single Chrome lookup in `0.4.0` | Shared parser, protocol, and controlled Chromium fixture | Chrome matched the supplier detail for `35061504` (one offer in 5.0 s) and the three suggestions for `182004340/1` (three offers in 6.2 s). | Pending | Pending | Current Playwright parity, live session expiry and empty results, variant links, packaging and desktop permissions. |
+| Kramp | Playwright | Existing parser and outcome fixtures | Historical Playwright baseline. | Pending | Pending | Chrome integration and suffix validation belong to Phase 5. |
+
+## Phase 5 — Kramp, 2026-12-28
+
+**Single Chrome lookup implemented in pilot `0.5.0`. The operator confirmed live product coverage for four searches. Net price coverage remains partial.** In development, **Cerca Kramp in Chrome (test)** submits one reference through protocol 1 and renders the shared offer cards. The lookup requests `scripting` and optional access to `https://www.kramp.com/*`. It opens one inactive tab for the search and confirmed product details. The operator can open the normal storefront from **Apri Kramp** when the lookup reports a restriction or access problem.
+
+The connector checks the storefront's existing `isLoggedIn` indicator, which is also used by Playwright. A search requires a fresh document at the requested URL, a heading that echoes the complete reference, and a settled results grid. A grid observed with a different reference stays unverified until its product cards change. A positive empty notice for the requested code and an empty main grid are required for **Nessun risultato**. Suggestions outside the main grid stay outside the offer set. The shared heading check now distinguishes `182004340/1` from `182004340/10` in both Chrome and Playwright.
+
+The Chrome connector uses the storefront's existing read-only controls to reveal net price and stock, with one attempt per field and card. A visible challenge or an HTTP 403 or 429 on a document ends the lookup. Confirmed access failures discard buffered offers. A redirect to the separate login host releases control of the tab and offers the normal manual link. The login host requires no extension permission. The storefront's session data and authenticated pages stay in the browser.
+
+The shared Kramp parser keeps the displayed **Lordo** and **Netto** amounts separate and accepts an amount only from a euro price label. A quantity badge or a crossed-out retail value cannot supply the net price. The parser preserves original and alternative references with their full suffixes, and records **Unità** and **Quantità per confezione** independently. VAT and price basis remain unverified. Only exact SKU or declared-reference equality affects the match label. The official Kramp API is outside this pilot.
+
+### Offline verification
+
+Checks used macOS 26.7.3, Node 22.12.0, npm 11.6.2 and Next.js 16.5.3. The installed Next.js client-component and Image guides were consulted. Supplier fixtures use intercepted traffic in temporary Chromium profiles with public DNS disabled.
+
+| Check | Observed outcome |
+|---|---|
+| `npm test` and `npm run extension:test` | Passed 55 project tests and 30 extension tests. The new Kramp cases cover full-reference headings, suffixes and leading zeros, original and alternative codes, verified euro labels, packaging, origin and reply validation, and separate access and empty outcomes. |
+| `npm run typecheck`, `npm run lint`, `npm run extension:check` | Passed the app and strict extension-local checks. |
+| `npm run extension:build`, `npm run extension:build:production` | Pilot `0.5.0` retains stable ID `iecaedgjnjaihdmjignbdnkkbkemnmkd`, the two loopback origins and the four scoped optional supplier hosts. The production manifest has no external origins or supplier permissions. |
+| `npm run extension:test:browser:kramp` | 15 Kramp cases passed. The fixture checks the `698369 → 35061504 → 698369` sequence, a heading that updates before its grid, delayed commercial fields, a crossed-out price with no net value, a partial grid, explicit empty and wrong-suffix headings, session expiry, a login redirect, access restrictions, permission without a gesture and tab takeover. The fixture checks one owned tab and rejects any cart or write request. |
+| `npm run extension:test:browser` | All 64 controlled Chromium scenarios passed in the combined run across Tecno Garden, Granit, Errezeta and Kramp. |
+| Next.js development app with the built pilot | Passed a Chromium smoke check with the session API and supplier pages stubbed. The Kramp button enforced one reference and rendered gross and net amounts, the declared sales unit and package quantity. The app showed separate expired and empty outcomes and provided **Apri Kramp** for the expired session. |
+| `NEXT_TELEMETRY_DISABLED=1 npm run build` | Passed with a static home page and the three dynamic local API routes. |
+
+### Operator verification, 28 December 2026
+
+| Reference | Chrome result | Comparison with Kramp's search suggestions and the app cards |
+|---|---|---|
+| `698369` | Three offers in 21.4 s, partial. | The three SKUs matched Kramp's **Prodotti** list. The cards showed an exact match for `698369`, a single pack for `992352` and a pack of six for `4216WM`. The net field was unavailable on `698369` and `4216WM`. |
+| `35061504` | Two offers in 15.7 s, partial. | `FGP013467` and `1350615040LC` matched the products listed by Kramp. Both remained **Corrispondenza da verificare**. The second card preserved references including `135061504/0` and `35061504/0`. The net field was unavailable on `FGP013467`. |
+| `182004340/1` | Five offers in 26.5 s, partial. | The five SKUs matched Kramp's **Prodotti** list. The `1820043401` card showed supplier-declared compatibility and the `1134922801` kit showed a pack of two. The net field was unavailable on `FGP406561`. That card also displayed supplier brand headings among its reference codes. |
+| `182004340/10` | One offer in 9.1 s, complete. | Kramp listed the same SKU, `1820043401`, with a different result set for this suffix. The app showed both prices and kept the fit label **Corrispondenza da verificare** because the displayed reference is `182004340/1`. |
+
+The operator verified SKU coverage against Kramp's suggestions. The app retained the gross values, stock text and available packaging information when a net field was unavailable.
+
+### Playwright regression, 28 December 2026
+
+The operator reported **Errore di estrazione** for `698369`, `35061504` and `182004340/10` after 4.2 to 5.5 seconds per search. The diagnostic was **Struttura dell'esito non riconosciuta**. Chromium reproduced the failure offline. ASCII quotation marks in the Unicode heading pattern caused Playwright's selector parser to include the `.first()` step in the regular expression flags.
+
+The adapter now checks the rendered heading in the page using the shared full-reference matcher. It waits for the visible result cards to appear or for the grid to clear after an explicit empty notice. The app labels a failed Kramp-only search **Ricerca Kramp interrotta**.
+
+`npm run test:kramp:offline` reproduced the error before the fix and passed five intercepted Chromium scenarios after it. The fixtures returned offers for all three reported codes. They verified delayed cards, a heading split across rendered elements, distinct gross and net values, missing net prices, a declared sales unit and package quantity, and an uncertain match for a different suffix. A stale `/10` grid cleared before an explicit empty `/1` outcome, and an HTTP 429 stopped the search before any product detail request. The test used a temporary empty session file and disabled public DNS. `npm test` passed all 55 tests. Lint, typecheck, the extension type check and the Next.js production build passed.
+
+The 15 Kramp Chrome extension fixture scenarios passed again. A loopback app smoke test with intercepted session and search APIs verified the interrupted, confirmed empty and successful headings, plus an offer with separate prices, a package quantity and an uncertain match.
+
+After the fix, the operator confirmed that the Chrome extension and Playwright returned matching Kramp results.
+
+### Manual checklist for `698369` and `35061504`
+
+1. Reload Ricambi Chiari in `chrome://extensions/` from `extension/.output/chrome-mv3-pilot`. Confirm `0.5.0` and protocol `1` in the development app. Sign in through Kramp in the same Chrome profile. [Kramp Italia](https://www.kramp.com/shop-it/it)
+2. Enter only `698369` and click **Cerca Kramp in Chrome (test)**. Grant `www.kramp.com` access if prompted. Leave the working tab in the background. Compare the returned SKUs and references against the signed-in results grid and verify that **Metodo: Estensione Chrome** appears.
+3. Use the same button for `35061504`, then repeat `698369`. Check that the heading and offers belong to each search, including the repeat. Compare every `35061504` card by full SKU and reference. A suffix or leading-zero difference without a full matching SKU or declared reference should remain **Corrispondenza da verificare**. Leave out suggestions displayed outside the results grid.
+4. On the supplier page, reveal **Netto** and stock where needed. Check those values beside **Lordo**, brand, original and alternative references, **Unità** and **Quantità per confezione** for each SKU. In the app, verify the same account has a valid Playwright session, select only **Kramp** and **Adapter deterministico**, and run **Cerca offerte** for `698369`, `35061504` and `182004340/10` one at a time. Compare counts and fields and record the time and order of each observation. For `/10`, check that an offer displaying only `/1` stays **Corrispondenza da verificare**. The 30 October 2026 Playwright baseline recorded three offers for `698369` and two for `35061504`. Both `35061504` matches in that baseline were uncertain.
+5. Test a signed-out session and a code the signed-in portal explicitly confirms empty. Login or unverified access should offer **Apri Kramp**. An explicit restriction should stop the test with **Accesso bloccato**. For a permitted empty search, check **Nessun risultato**. Check desktop permission refusal and revocation from the extension details page. Check that the app and pre-existing tabs stay open.
+
+### Limitations and remaining checks
+
+- Check the unavailable net fields directly in the signed-in storefront and compare prices, stock and packaging with the app. Live session expiry, confirmed empty results and desktop permission checks remain pending.
+- The lookup reads the displayed results grid, up to 50 cards and 60 seconds after permission is granted. A larger declared count or missing cards produce a partial result. Packaging and price basis require explicit supplier evidence. Repeated reliability and Windows checks remain pending.
+
+### Current supplier matrix
+
+| Supplier | Implemented | Offline tests | Live authenticated | Repeated reliability | Windows | Limitations |
+|---|---|---|---|---|---|---|
+| Tecno Garden | Playwright, experimental agent, single Chrome lookup | Existing parser and Chromium fixtures | `698369` returned three Chrome offers and the operator confirmed Playwright parity. | Pending | Pending | Supplier VAT and package evidence and desktop permissions. |
+| Granit Parts | Single Chrome foreground lookup with supplier alternatives | Existing parser and Chromium fixtures | `698369` returned nine Chrome offers. Fields matched on the two pictured articles. | Pending | Pending | Live alternative and empty returns, title and image coverage. |
+| Errezeta Garden | Playwright, experimental agent, single Chrome lookup | Shared parser, protocol and Chromium fixtures | Chrome matched the supplier detail for `35061504` and three suggestions for `182004340/1`. | Pending | Pending | Current Playwright parity, live session expiry and empty results, variant links, packaging and desktop permissions. |
+| Kramp | Playwright, single Chrome lookup in `0.5.0` | Shared parser, protocol, full-reference heading and Chromium fixtures for both paths | Chrome returned the SKUs listed in supplier suggestions for four references. The operator confirmed agreement between Chrome and Playwright after the fix. | Pending | Pending | Missing net prices on four cards, supplier-side field comparison, live session expiry and empty results, and desktop permissions. |

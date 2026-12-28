@@ -9,6 +9,7 @@ import {
 import { makeLookupDiagnostics } from "./lookup-diagnostics";
 import { classifyErrezetaSearchEvidence } from "./search-evidence";
 import { parseErrezetaProduct } from "./errezeta-parser";
+import { ERREZETA_BASE_URL, ERREZETA_MAX_PAGES, ERREZETA_MAX_PRODUCTS, errezetaSearchUrl } from "./errezeta-site";
 import type {
   LookupDiagnostic,
   LookupDiagnosticCode,
@@ -21,10 +22,9 @@ import type {
   SupplierResultStatus,
 } from "./types";
 
-export const ERREZETA_BASE_URL = "https://errezetagarden.com";
+export { ERREZETA_BASE_URL } from "./errezeta-site";
 export const ERREZETA_AUTH_STATE_PATH = path.join(process.cwd(), ".auth", "errezeta.json");
 const DEFAULT_TIMEOUT_MS = 60_000;
-const MAX_PRODUCTS = 50;
 
 export interface ErrezetaSearchCandidate {
   url: string;
@@ -117,7 +117,7 @@ async function optionalAttribute(locator: Locator, name: string): Promise<string
 
 export async function collectErrezetaSearchCandidates(page: Page): Promise<ErrezetaSearchCandidate[]> {
   const candidates = new Map<string, ErrezetaSearchCandidate>();
-  for (let pageNumber = 0; pageNumber < 10 && candidates.size < MAX_PRODUCTS; pageNumber += 1) {
+  for (let pageNumber = 0; pageNumber < ERREZETA_MAX_PAGES && candidates.size < ERREZETA_MAX_PRODUCTS; pageNumber += 1) {
     const current = await page.locator("article.product-miniature").evaluateAll((articles) =>
       articles.map((article) => ({
         url: (article.querySelector<HTMLAnchorElement>(".product-title a[href]")?.href ?? "").trim(),
@@ -154,7 +154,7 @@ export async function collectErrezetaSearchCandidates(page: Page): Promise<Errez
     const next = page.locator('a[rel="next"], .pagination .next a').filter({ visible: true }).first();
     if ((await next.count()) === 0) break;
     const nextUrl = await next.getAttribute("href").catch(() => null);
-    if (!nextUrl || candidates.size >= MAX_PRODUCTS) break;
+    if (!nextUrl || candidates.size >= ERREZETA_MAX_PRODUCTS) break;
     const resolved = new URL(nextUrl, page.url());
     if (resolved.origin !== ERREZETA_BASE_URL) break;
     await page.goto(resolved.href, { waitUntil: "domcontentloaded" });
@@ -172,7 +172,7 @@ export async function collectErrezetaSearchCandidates(page: Page): Promise<Errez
       );
     }
   }
-  return [...candidates.values()].slice(0, MAX_PRODUCTS);
+  return [...candidates.values()].slice(0, ERREZETA_MAX_PRODUCTS);
 }
 
 export async function extractErrezetaOffer(
@@ -310,10 +310,7 @@ export const errezetaAdapter: SupplierAdapter = {
       });
 
       const search = await measurePhase(phases, "search_navigation", async () => {
-        const searchUrl = new URL("/ricerca", ERREZETA_BASE_URL);
-        searchUrl.searchParams.set("controller", "search");
-        searchUrl.searchParams.set("s", query);
-        await activeSearchPage.goto(searchUrl.href, { waitUntil: "domcontentloaded" });
+        await activeSearchPage.goto(errezetaSearchUrl(query), { waitUntil: "domcontentloaded" });
         const outcomeVisible = await activeSearchPage.waitForFunction(
           (expected) =>
             new URL(location.href).searchParams.get("s") === expected &&

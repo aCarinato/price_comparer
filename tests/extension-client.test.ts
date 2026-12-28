@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { ChromeExternalRuntime } from "../lib/extension/client";
-import { detectChromeExtension } from "../lib/extension/client";
+import { detectChromeExtension, supportsErrezetaLookup, supportsGranitLookup, supportsKrampLookup, supportsTecnoGardenLookup } from "../lib/extension/client";
 import { CHROME_EXTENSION_ID, EXTENSION_PROTOCOL_VERSION } from "../lib/extension/config";
 
 test("reports an unavailable extension without a Chrome runtime", async () => {
@@ -72,4 +72,21 @@ test("reports version mismatch, Chrome errors and handshake timeouts", async () 
     (await detectChromeExtension({ runtime: timeoutRuntime, requestId: "timeout", timeoutMs: 5 })).status,
     "unavailable",
   );
+});
+
+test("gates supplier lookup features by the extension version that introduced them", () => {
+  assert.equal(supportsTecnoGardenLookup("0.1.9"), false);
+  assert.equal(supportsTecnoGardenLookup("0.2.0"), true);
+  assert.equal(supportsGranitLookup("0.2.9"), false);
+  assert.equal(supportsGranitLookup("0.3.0"), false);
+  assert.equal(supportsGranitLookup("0.3.1"), true);
+  assert.equal(supportsGranitLookup("0.3.3", true), false);
+  assert.equal(supportsGranitLookup("0.3.4", true), true);
+  assert.equal(supportsGranitLookup("1.0.0"), true);
+  assert.equal(supportsErrezetaLookup("0.3.7"), false);
+  assert.equal(supportsErrezetaLookup("0.4.0"), true);
+  assert.equal(supportsErrezetaLookup("1.0.0"), true);
+  assert.equal(supportsKrampLookup("0.4.0"), false);
+  assert.equal(supportsKrampLookup("0.5.0"), true);
+  assert.equal(supportsKrampLookup("1.0.0"), true);
 });

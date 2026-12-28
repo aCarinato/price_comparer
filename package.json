@@ -14,13 +14,17 @@
     "login:granit": "node scripts/login-granit.mjs",
     "login:errezeta": "node scripts/login-errezeta.mjs",
     "test:kramp-login": "node scripts/test-kramp-login.mjs",
+    "test:kramp:offline": "node --import tsx scripts/test-playwright-kramp.mjs",
     "playwright:install": "playwright install chromium",
     "extension:dev": "npm --prefix extension run dev",
     "extension:build": "npm --prefix extension run build",
     "extension:build:production": "npm --prefix extension run build:production",
     "extension:check": "npm --prefix extension run check",
     "extension:test": "node --import tsx --test tests/extension-*.test.ts",
-    "extension:test:browser": "node scripts/test-extension-tecnogarden.mjs"
+    "extension:test:browser": "node scripts/test-extension-tecnogarden.mjs && node scripts/test-extension-granit.mjs && npm run extension:test:browser:errezeta && npm run extension:test:browser:kramp",
+    "extension:test:browser:granit": "node scripts/test-extension-granit.mjs",
+    "extension:test:browser:errezeta": "node --import tsx scripts/test-extension-errezeta.mjs",
+    "extension:test:browser:kramp": "node --import tsx scripts/test-extension-kramp.mjs"
   },
   "dependencies": {
     "next": "16.5.3",

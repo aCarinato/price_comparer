@@ -26,6 +26,7 @@ import {
   tecnoGardenProductUrl,
 } from "../../lib/suppliers/tecnogarden-site";
 import { tecnoGardenDom, type TecnoGardenDomAction, type TecnoGardenPage } from "./tecnogarden-dom";
+import { OwnedSupplierTab, type OwnedTabTerminal } from "./owned-tab";
 
 const FILTER_URL = TECNO_GARDEN_BASE_URL + TECNO_GARDEN_FILTER_PATH;
 const MAX_CANDIDATES = TECNO_GARDEN_MAX_PRODUCTS + 1;
@@ -94,13 +95,13 @@ export async function collectTecnoGarden(
   const { signal } = controller;
   const stop = (status: TecnoGardenLookupStatus) => controller.abort(new LookupStopped(status));
   const timeout = setTimeout(() => stop("timeout"), TECNO_GARDEN_EXTENSION_TIMEOUT_MS);
+  let ownedTab: OwnedSupplierTab | undefined;
   let tabId: number | undefined;
   let opening = true;
   let allowedPaths = new Set(["/"]);
   let filterArmed = false;
   let filter: { requestId: string; documentId?: string; navigation: boolean; completed: boolean } | undefined;
   let candidateCount = 0;
-  let owned = true;
   let tabReleaseReason: TecnoGardenTabReleaseReason | undefined;
   const products: TecnoGardenProductSnapshot[] = [];
 
@@ -114,11 +115,13 @@ export async function collectTecnoGarden(
     };
   }
 
+  function onTabTerminal(terminal: OwnedTabTerminal) {
+    if (terminal.status === "tab_released") tabReleaseReason = terminal.reason;
+    stop(terminal.status);
+  }
+
   function release(reason: TecnoGardenTabReleaseReason) {
-    owned = false;
-    if (signal.aborted) return;
-    tabReleaseReason = reason;
-    stop("tab_released");
+    ownedTab?.release(reason);
   }
 
   function isOwnedLocation(url: string): boolean {
@@ -145,21 +148,6 @@ export async function collectTecnoGarden(
         return operation();
       }).then(resolve, reject).finally(() => signal.removeEventListener("abort", onAbort));
     });
-  }
-
-  function onActivated(info: { tabId: number }) {
-    if (info.tabId === tabId) release("activated");
-  }
-
-  function onUpdated(id: number, change: { url?: string }) {
-    if (id === tabId && change.url && !isOwnedLocation(change.url)) release("unexpected_destination");
-  }
-
-  function onRemoved(id: number) {
-    if (id === tabId) {
-      owned = false;
-      stop("tab_closed");
-    }
   }
 
   function onPermissionRemoved(permissions: Browser.permissions.Permissions) {
@@ -214,36 +202,11 @@ export async function collectTecnoGarden(
   }
 
   async function currentTab(id: number) {
-    const tab = await bounded(() => browser.tabs.get(id)).catch((error: unknown) => {
-      if (signal.aborted) throw error;
-      throw new LookupStopped("tab_closed");
-    });
-    if (tab.active) release("activated");
-    else if ((tab.pendingUrl && !isOwnedLocation(tab.pendingUrl)) ||
-        (tab.url && !isOwnedLocation(tab.url))) release("unexpected_destination");
-    else if (!tab.url && !tab.pendingUrl && tab.status === "complete" && !opening) release("url_unavailable");
+    const tabOwner = ownedTab;
+    if (!tabOwner || tabOwner.id !== id) throw new LookupStopped("navigation_error");
+    const tab = await bounded(() => tabOwner.current());
     signal.throwIfAborted();
     return tab;
-  }
-
-  async function closeOwnedTab(id: number) {
-    const until = Date.now() + 900;
-    try {
-      while (owned && Date.now() < until) {
-        const tab = await browser.tabs.get(id);
-        if (!owned || tab.active || (tab.url && !isOwnedLocation(tab.url)) ||
-            (tab.pendingUrl && !isOwnedLocation(tab.pendingUrl))) return;
-        // A blocked response can arrive before Chrome exposes the committed URL.
-        // Close only after Chrome reports an allowed current or pending location.
-        if (tab.url || tab.pendingUrl) {
-          await browser.tabs.remove(id);
-          return;
-        }
-        await pause(75);
-      }
-    } catch {
-      // The tab may already have closed or access may have been revoked.
-    }
   }
 
   async function runDom(id: number, pathname: string, action: TecnoGardenDomAction, documentId?: string) {
@@ -296,15 +259,17 @@ export async function collectTecnoGarden(
   }
 
   try {
-    const tab = await browser.tabs.create({ url: "about:blank", active: false, ...(windowId !== undefined && { windowId }) });
-    const id = tab.id;
+    ownedTab = await OwnedSupplierTab.create({
+      windowId,
+      isAllowedLocation: isOwnedLocation,
+      isUrlUnavailable: tab => !opening && tab.status === "complete" && !tab.url && !tab.pendingUrl,
+      onTerminal: onTabTerminal,
+    });
+    const id = ownedTab?.id;
     tabId = id;
     if (id === undefined) return outcome("navigation_error");
     signal.throwIfAborted();
 
-    browser.tabs.onActivated.addListener(onActivated);
-    browser.tabs.onUpdated.addListener(onUpdated);
-    browser.tabs.onRemoved.addListener(onRemoved);
     browser.permissions.onRemoved.addListener(onPermissionRemoved);
     browser.webRequest.onBeforeRequest.addListener(onBeforeFilter, {
       tabId: id, urls: [FILTER_URL], types: ["xmlhttprequest", "main_frame"],
@@ -316,7 +281,7 @@ export async function collectTecnoGarden(
     browser.webRequest.onBeforeRedirect.addListener(onRedirect, networkFilter);
 
     await currentTab(id);
-    await bounded(() => browser.tabs.update(id, { url: TECNO_GARDEN_BASE_URL + "/" }));
+    await bounded(() => ownedTab!.navigate(TECNO_GARDEN_BASE_URL + "/"));
     const home = await waitForPage(id, "/", read => read.page.searchReady, NAVIGATION_WAIT_MS);
     if (!home) return outcome("search_unrecognized");
     opening = false;
@@ -367,7 +332,7 @@ export async function collectTecnoGarden(
       const pathname = new URL(url).pathname;
       await currentTab(id);
       allowedPaths = new Set([previousPath, pathname]);
-      await bounded(() => browser.tabs.update(id, { url }));
+      await bounded(() => ownedTab!.navigate(url));
       const detail = await waitForPage(id, pathname, read => Boolean(read.page.product), 8_000);
       previousPath = pathname;
       if (!detail?.page.product) continue;
@@ -388,16 +353,15 @@ export async function collectTecnoGarden(
     }
     return outcome("collected");
   } catch (error) {
-    if (error instanceof LookupStopped) return outcome(error.status);
+    const reason = signal.aborted ? signal.reason : error;
+    if (reason instanceof LookupStopped) return outcome(reason.status);
     return outcome("navigation_error");
   } finally {
     clearTimeout(timeout);
-    if (tabId !== undefined && owned) {
-      await Promise.race([closeOwnedTab(tabId), pause(1_000)]);
+    if (ownedTab) {
+      await Promise.race([ownedTab.closeIfOwned(), pause(1_000)]);
     }
-    browser.tabs.onActivated.removeListener(onActivated);
-    browser.tabs.onUpdated.removeListener(onUpdated);
-    browser.tabs.onRemoved.removeListener(onRemoved);
+    ownedTab?.dispose();
     browser.permissions.onRemoved.removeListener(onPermissionRemoved);
     browser.webRequest?.onBeforeRequest.removeListener(onBeforeFilter);
     browser.webRequest?.onCompleted.removeListener(onCompleted);

@@ -9,6 +9,7 @@ const nextConfig: NextConfig = {
       { protocol: "https", hostname: "tecnogarden.com" },
       { protocol: "https", hostname: "errezetagarden.com" },
       { protocol: "https", hostname: "www.errezetagarden.com" },
+      { protocol: "https", hostname: "www.granit-parts.it" },
       { protocol: "https", hostname: "images.kramp.com" },
     ],
   },

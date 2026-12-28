@@ -70,6 +70,12 @@ test("Errezeta non trasforma una pagina vuota o una query precedente in nessun r
     noResultsText: "Nessun prodotto trovato",
   }), "no_matches");
   assert.equal(classifyErrezetaSearchEvidence({
+    expectedQuery: "M154061",
+    currentQuery: "M154061",
+    resultCount: 0,
+    noResultsText: "Non abbiamo trovato prodotti per questa ricerca.",
+  }), "no_matches");
+  assert.equal(classifyErrezetaSearchEvidence({
     expectedQuery: "698369",
     currentQuery: "35061504",
     resultCount: 1,
@@ -78,5 +84,11 @@ test("Errezeta non trasforma una pagina vuota o una query precedente in nessun r
     expectedQuery: "698369",
     currentQuery: "698369",
     resultCount: 0,
+  }), "unrecognized");
+  assert.equal(classifyErrezetaSearchEvidence({
+    expectedQuery: "698369",
+    currentQuery: "698369",
+    resultCount: 0,
+    noResultsText: "Nessun filtro è attivo.",
   }), "unrecognized");
 });

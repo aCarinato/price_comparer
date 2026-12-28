@@ -13,6 +13,8 @@ export function defaultDiagnosticCode(status: SupplierResultStatus): LookupDiagn
       return "search_no_matches_confirmed";
     case "login_required":
       return "session_expired";
+    case "access_unverified":
+      return "extension_access_unverified";
     case "timeout":
       return "lookup_timeout";
     case "access_blocked":

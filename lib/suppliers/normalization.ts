@@ -11,10 +11,10 @@ export function normalizeWhitespace(value: string): string {
 
 export function parseItalianMoney(displayed: string): Money | undefined {
   const normalized = normalizeWhitespace(displayed);
-  const match = normalized.match(/(?:€\s*)?(-?\d{1,3}(?:\.\d{3})*(?:,\d{1,2})|-?\d+(?:,\d{1,2})?)(?:\s*€)?/);
+  const match = normalized.match(/(?:€\s*)?(-?\d{1,3}(?:\.\d{3})*(?:,\d{1,2})|-?\d+(?:,\d{1,2})?)(?:\s*€)?/)?.[1];
   if (!match) return undefined;
 
-  const numeric = match[1].replace(/\./g, "").replace(",", ".");
+  const numeric = match.replace(/\./g, "").replace(",", ".");
   const amount = Number(numeric);
   if (!Number.isFinite(amount)) return undefined;
 

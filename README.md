@@ -32,7 +32,7 @@ Si apre un Chromium dedicato e visibile. Inserire codice cliente e password dire
 
 Le credenziali non passano dall'applicazione. `.auth/` è esclusa da Git e non si trova in `public/`. Se la sessione scade, ripetere il comando. Lo script non tenta di aggirare CAPTCHA, OTP o blocchi di accesso.
 
-## Stato Granit: automazione bloccata
+## Stato Granit in Chrome
 
 Il sito Granit ha mostrato una verifica Cloudflare/Turnstile ripetuta durante l'ispezione automatizzata del 29 ottobre 2026, mentre il browser normale dell'utente accede senza challenge. Questo indica un blocco specifico del browser controllato da Playwright. Il prototipo non tenta di aggirarlo.
 
@@ -42,7 +42,7 @@ npm run login:granit
 
 Il comando sopra resta disponibile soltanto come helper diagnostico con profilo Chromium separato in `.playwright-profile/granit`; nelle prove correnti la verifica entra in loop e non produce una sessione utilizzabile. Non continuare a ripetere il challenge e non riutilizzare il profilo browser personale.
 
-Granit non viene esposto tra i fornitori dell'app. Potrà essere rivalutato soltanto con un accesso approvato, whitelist o canale di integrazione fornito da Granit; non verranno usati stealth, copia di cookie personali o tecniche di fingerprint evasion.
+Il pilot Chrome usa il riquadro **Il Mio GRANIT** per verificare la sessione del profilo Chrome. Richiede `scripting` e l'accesso opzionale a `https://www.granit-parts.it/*`. Se il portale mostra una restrizione, la ricerca si ferma e l'app propone **Apri Granit**. La ricerca in primo piano di `698369` ha restituito nove offerte in 4,8 secondi. Il confronto delle schede `33270302` e `715698369` ha confermato prezzi lordo e netto, IVA, unità di vendita e disponibilità. Quando Granit conferma zero risultati, Chrome torna all'app con **Nessun risultato**. Il pilot `0.3.7` riporta anche le offerte per il codice alternativo mostrato da Granit, con la dicitura **Corrispondenza da verificare**.
 
 ## Login Errezeta
 
@@ -86,9 +86,9 @@ Aprire [http://localhost:3000](http://localhost:3000), scegliere uno o più forn
 
 Ogni offerta mostra anche l'immagine prodotto quando il fornitore la espone; in caso contrario viene usato un segnaposto. L'immagine è informativa e non partecipa al matching o alla classificazione. Gli script `dev` e `start` forzano il bind a `127.0.0.1`; non avviare manualmente il server con `-H 0.0.0.0`.
 
-### Estensione Chrome locale — prova Tecno Garden
+### Estensione Chrome locale — prove Tecno Garden, Granit, Errezeta Garden e Kramp
 
-L'estensione è facoltativa. L'indicatore mostra se Chrome la rileva e quale versione è in uso. Il pulsante di prova, visibile con `npm run dev`, cerca un singolo codice su Tecno Garden usando la sessione del profilo Chrome. Il normale pulsante **Cerca offerte** avvia il metodo scelto nel modulo.
+L'estensione è facoltativa. L'indicatore mostra se Chrome la rileva e quale versione è in uso. Con `npm run dev`, i pulsanti di prova per Tecno Garden, Granit, Errezeta Garden e Kramp cercano un singolo codice usando la sessione del profilo Chrome. Il pulsante **Cerca offerte** avvia il metodo scelto nel modulo.
 
 L'app Next.js e l'estensione hanno installazioni e build separate. Da una nuova copia del repository:
 
@@ -113,7 +113,7 @@ Installazione manuale in Chrome:
 2. Attivare **Modalità sviluppatore**.
 3. Fare clic su **Carica estensione non pacchettizzata** e scegliere la cartella `chrome-mv3-pilot` indicata sopra, non la cartella `extension/` e non `.output/chrome-mv3`.
 4. Verificare che Chrome mostri l'ID `iecaedgjnjaihdmjignbdnkkbkemnmkd`.
-5. In un terminale separato eseguire `npm run dev`, quindi aprire `http://127.0.0.1:3000` oppure `http://localhost:3000`. L'indicatore deve mostrare **Estensione connessa**, **Versione 0.2.1** e **Protocollo 1**.
+5. In un terminale separato eseguire `npm run dev`, quindi aprire `http://127.0.0.1:3000` oppure `http://localhost:3000`. L'indicatore deve mostrare **Estensione connessa**, **Versione 0.5.0** e **Protocollo 1**.
 
 L'ID è stabile grazie alla chiave pubblica di sviluppo in `lib/extension/config.json`. La build locale consente messaggi esterni soltanto da `http://localhost:3000` e `http://127.0.0.1:3000`, con porta verificata anche dal service worker. La build `npm run extension:build:production` esclude la connessione locale e i permessi fornitore.
 
@@ -128,7 +128,37 @@ Per confrontare il codice `698369`:
 
 Il permesso opzionale `scripting` consente di leggere i dati visibili e usare i controlli di ricerca nella scheda dedicata. L'estensione usa `webRequest` per confermare la richiesta del filtro e l'eventuale blocco di accesso sulla stessa scheda. Entrambi sono richiesti insieme all'accesso al solo dominio Tecno Garden. Per provare il rifiuto, annullare la richiesta quando Chrome la mostra. I permessi sul sito si gestiscono da **Dettagli** dell'estensione in `chrome://extensions/`.
 
-La verifica Chromium con pagine sintetiche si esegue con `npm run extension:test:browser` dopo la build del pilot e l'installazione di Chromium per Playwright. Il test di reindirizzamento usa OpenSSL per generare un certificato temporaneo per il server locale.
+Per la verifica Granit usare un solo codice, per esempio `698369`:
+
+1. Nel profilo Chrome con l'estensione, verificare che la pagina Granit mostri **Il Mio GRANIT** dopo l'accesso. [Granit Parts](https://www.granit-parts.it/)
+2. Per raccogliere la diagnostica, aprire **service worker** nella scheda di Ricambi Chiari in `chrome://extensions/` e tenere aperta **Console**.
+3. Aggiornare l'app, inserire `698369` e premere **Verifica Granit in scheda visibile (test)**. Concedere l'accesso al sito se richiesto e lasciare selezionata la nuova scheda Granit fino al termine della verifica.
+4. Se tutti i prezzi mancano nell'app, controllare se la scheda Granit lasciata aperta mostra **Lordo** e **Netto** per `33270302`. Copiare la riga **[Granit] Dati commerciali** dalla console.
+5. Per l'articolo `33270302`, verificare il nome **GRANIT Filtro aria** e confrontare **Lordo**, **Netto**, IVA e disponibilità con la pagina dei risultati. Controllare anche la confezione da sei di `7154216` e la dicitura **da richiedere** di `17587698369`.
+6. Per verificare l'esito vuoto, cercare `182004340/10` dall'app. Quando Granit conferma zero risultati, Chrome chiude la scheda di lavoro e torna all'app con **Nessun risultato**.
+7. Cercare `35061504` dall'app. Quando Granit sceglie `35061508` come alternativa, verificare che l'app mostri entrambi i codici e le offerte contrassegnate **Corrispondenza da verificare**.
+8. Se appare **Accesso richiesto**, aprire Granit e accedere dal portale. Se appare **Accesso da verificare**, annotare lo stato e l'indicatore di accesso visibile. Se appare **Accesso bloccato**, fermare la prova e usare il link manuale.
+9. Verificare anche il rifiuto e la revoca del permesso da **Dettagli** in `chrome://extensions/`. Il rifiuto deve fermarsi prima di aprire Granit. Controllare che le schede preesistenti restino aperte ai rispettivi indirizzi.
+
+Il manifest del pilot continua a dichiarare `webRequest` soltanto per Tecno Garden. Granit, Errezeta e Kramp chiedono `scripting` e il proprio host. Le fixture Chromium verificano queste richieste con `webRequest` non concesso. Dopo la build del pilot e l'installazione di Chromium per Playwright, `npm run extension:test:browser` prova tutti e quattro i connettori. `npm run extension:test:browser:errezeta` e `npm run extension:test:browser:kramp` eseguono le singole suite. Il test di reindirizzamento Tecno Garden usa OpenSSL per generare un certificato temporaneo per il server locale. Tutte le fixture fornitore usano pagine sintetiche e DNS pubblico disabilitato.
+
+#### Confronto manuale Errezeta Garden per `35061504`
+
+1. Con il pilot `0.4.0`, accedere dal portale nel profilo Chrome dell'estensione. Cercare `35061504` sul sito e aprire i dettagli di ciascuna offerta. [Errezeta Garden](https://errezetagarden.com/)
+2. Tornare all'app, lasciare solo `35061504` nel campo e premere **Cerca Errezeta Garden in Chrome (test)**. Concedere l'accesso per `errezetagarden.com` se richiesto. Lasciare la scheda di lavoro in background e verificare **Metodo: Estensione Chrome** nel risultato.
+3. Eseguire la stessa ricerca con **Cerca offerte**, selezionando solo **Errezeta Garden** e **Adapter deterministico**. In **Gestione accessi**, verificare prima che la sessione Playwright sia valida e appartenga allo stesso account usato nel portale.
+4. Affiancare sito, Chrome e Playwright per codice articolo. Confrontare tutte le offerte e varianti, riferimenti, prezzo di listino, prezzo cliente, IVA, disponibilità e confezione. Annotare l'ora e gli eventuali scostamenti. Una quantità di confezione senza base prezzo dichiarata resta **base prezzo non verificata**.
+
+Il riferimento storico del 29 ottobre 2026 è una sola offerta Playwright per `35061504`. La corrispondenza e gli importi della prova attuale dipendono da ciò che il portale mostra per l'account. Durante una prova con sessione scaduta, l'app deve mostrare **Accesso richiesto** e il link **Apri Errezeta Garden**. Per controllare **Nessun risultato** usare una ricerca che il portale conferma vuota dopo l'accesso.
+
+#### Confronto manuale Kramp per `698369` e `35061504`
+
+1. Con il pilot `0.5.0`, accedere a Kramp dal portale nello stesso profilo Chrome dell'estensione. [Kramp Italia](https://www.kramp.com/shop-it/it)
+2. Nell'app inserire `698369` e premere **Cerca Kramp in Chrome (test)**. Concedere l'accesso a `www.kramp.com` se richiesto e lasciare la scheda di lavoro in background. Verificare che **Metodo: Estensione Chrome** compaia nel risultato.
+3. Eseguire `35061504` con lo stesso pulsante, poi ripetere `698369`. Controllare che il titolo e le schede corrispondano al codice della ricerca corrente. Per `35061504` confrontare il codice articolo e i riferimenti con tutti i suffissi. Le corrispondenze con riferimenti differenti devono restare **Corrispondenza da verificare**.
+4. Affiancare il portale e **Cerca offerte** con solo **Kramp**, **Adapter deterministico** e una sessione Playwright dello stesso account. Per ciascun codice articolo verificare **Lordo**, **Netto**, disponibilità, **Unità** e **Quantità per confezione**. Annotare l'ora e gli eventuali scostamenti. L'IVA e la base prezzo restano da verificare.
+
+Per una verifica ancora incompleta usare **Apri Kramp** nel risultato. In caso di **Accesso bloccato**, terminare la prova dell'estensione e usare il portale manualmente. Il confronto storico Playwright del 30 ottobre riporta tre offerte per `698369` e due per `35061504`. [Checklist e risultati della Fase 5](docs/chrome-extension-progress.md)
 
 ### Adapter agente sperimentale
 
