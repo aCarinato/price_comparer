@@ -1,7 +1,7 @@
 "use client";
 
 import Image from "next/image";
-import { FormEvent, useEffect, useRef, useState } from "react";
+import { FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import { atLeastVersion, COMPARISON_VERSION, LOCAL_SUPPLIERS, METHOD_IDS, METHODS, SUPPLIER_IDS, SUPPLIERS, supplierAvailability, type ExecutionMethod } from "@/lib/providers/capabilities";
 import { getLocalSessions, updateLocalSession } from "@/lib/providers/local-sessions";
 import { cancelBatch, executeSearch, getBatch, searchIssue } from "@/lib/providers/search";
@@ -10,6 +10,8 @@ import { granitProductUrl } from "@/lib/suppliers/granit-site";
 import { MAX_BATCH_CODES, parsePartNumberLines } from "@/lib/search-input";
 import type { SupplierLoginPublicState as SupplierLoginState, SupplierLoginStatus } from "@/lib/suppliers/login-manager";
 import type { AgentModel, BatchSearchJob, DisplaySupplierLookupResult, LookupDiagnosticCode, LookupPhaseName, MatchKind, Offer, ResultSupplierId, SearchResponse, SupplierId } from "@/lib/suppliers/types";
+import type { ChromeBatchView } from "@/lib/extension/batch-protocol";
+import { ChromeBatchResults, useChromeBatch } from "./chrome-batch";
 import ExtensionConnectionIndicator, { useChromeAccess } from "./extension-connection-indicator";
 import styles from "./page.module.css";
 
@@ -279,10 +281,16 @@ export default function SearchClient() {
   const [enabling, setEnabling] = useState<ResultSupplierId>();
   const [progress, setProgress] = useState<{ supplier: ResultSupplierId; completed: DisplaySupplierLookupResult[] }>();
   const running = useRef<string | null>(null);
-  const busy = loading || Boolean(enabling) || Boolean(loginRequest);
+  const restoreForm = useCallback((batch: ChromeBatchView) => {
+    setMethod("chrome_extension");
+    setPartNumber(batch.partNumbers.join("\n"));
+    setSelected(batch.suppliers);
+  }, []);
+  const chromeJob = useChromeBatch(restoreForm);
+  const busy = loading || Boolean(enabling) || Boolean(loginRequest) || chromeJob.active || chromeJob.restoring || chromeJob.changing;
 
   useEffect(() => {
-    if (isChrome || loading || loginRequest) return;
+    if (isChrome || loading || loginRequest || chromeJob.restoring) return;
     const controller = new AbortController();
     const { signal } = controller;
     let timer: number;
@@ -303,7 +311,7 @@ export default function SearchClient() {
       controller.abort();
       window.clearTimeout(timer);
     };
-  }, [isChrome, loading, loginRequest]);
+  }, [isChrome, loading, loginRequest, chromeJob.restoring]);
 
   const batchId = batchJob?.id;
   const batchStatus = batchJob?.status;
@@ -392,7 +400,10 @@ export default function SearchClient() {
     setBatchJob(undefined);
     try {
       const result = await executeSearch(input, (supplier, completed) => setProgress({ supplier, completed }));
-      if ("id" in result) {
+      if ("batchId" in result) {
+        if (!chrome.version) throw new Error("Estensione non connessa.");
+        chromeJob.follow(result, chrome.version);
+      } else if ("id" in result) {
         setBatchJob(result);
         if (result.status === "running" || result.status === "cancelling") {
           running.current = result.id;
@@ -482,7 +493,7 @@ export default function SearchClient() {
                       <span>
                         <strong>{supplier.name}</strong>
                         <small>{hint}</small>
-                        {isChrome && supplier.foreground && <small>In primo piano</small>}
+                        {isChrome && supplier.foreground && <small>In primo piano · solo un codice</small>}
                       </span>
                     </label>
                     {isChrome && !unavailable && permission === false && (
@@ -496,9 +507,11 @@ export default function SearchClient() {
             </div>
             {isChrome && (
               <div className={styles.accessIntro}>
-                <p>Accedi ai portali nel tuo profilo Chrome. L’estensione verifica l’accesso durante la ricerca, un fornitore alla volta.</p>
+                <p>Accedi ai portali nel tuo profilo Chrome. {partNumbers.length > 1
+                  ? "Lascia le schede di lavoro in background. Ogni fornitore procede in modo indipendente."
+                  : "L’estensione verifica l’accesso durante la ricerca, un fornitore alla volta."}</p>
                 {needsPermission && <p>Abilita i siti selezionati o deseleziona quelli che vuoi escludere.</p>}
-                {suppliers.some(id => SUPPLIERS[id].foreground) && (
+                {partNumbers.length <= 1 && suppliers.some(id => SUPPLIERS[id].foreground) && (
                   <p><strong>Lascia Granit in primo piano</strong> fino al termine della ricerca. Se mancano tutti i prezzi, la scheda resta aperta.</p>
                 )}
               </div>
@@ -523,7 +536,7 @@ export default function SearchClient() {
               aria-describedby="search-hint"
             />
             <button type="submit" disabled={blocked}>
-              {loading ? partNumbers.length > 1 ? "Batch in corso…" : "Ricerca in corso…"
+              {loading || chromeJob.active ? partNumbers.length > 1 ? "Batch in corso…" : "Ricerca in corso…"
                 : partNumbers.length > 1 && METHODS[method].batch ? `Cerca ${partNumbers.length} codici` : "Cerca offerte"}
             </button>
           </div>
@@ -655,7 +668,13 @@ export default function SearchClient() {
         </div>
       )}
       {error && <div className={`${styles.notice} ${styles.error}`} role="alert">{error}</div>}
+      {chromeJob.error && <div className={`${styles.notice} ${styles.error}`} role="alert">{chromeJob.error}</div>}
       {response && <SearchResponseBlock response={response} />}
+      {isChrome && chromeJob.batch && (
+        <ChromeBatchResults key={chromeJob.batch.batchId} batch={chromeJob.batch}
+          changing={chromeJob.changing || loading} change={chromeJob.change}
+          renderResult={result => <SupplierResultBlock key={result.supplier} supplierResult={result} />} />
+      )}
       {batchJob && batchJob.responses.length > 0 && (
         <BatchResultsTabs job={batchJob} />
       )}

@@ -151,3 +151,11 @@
   .offerTopline, .offerFooter { align-items: flex-start; flex-direction: column; }
   .resultsHeader > span { display: none; }
 }
+
+.batchProgress small { color: #536058; font-size: 12px; line-height: 1.6; }
+.batchCode { margin: 10px 0; padding: 14px; border: 1px solid #d6ddd6; border-radius: 12px; background: white; }
+.batchCode summary { cursor: pointer; font-size: 14px; line-height: 1.6; overflow-wrap: anywhere; }
+.batchCode summary span { display: inline-block; margin: 3px 4px; padding: 3px 8px; border-radius: 6px; background: #f0f1ee; font-size: 12px; }
+.batchCode summary [data-state="completed"] { background: #eaf3ec; color: #205639; }
+.batchCode summary [data-state="running"] { background: #e9f2fa; color: #194f73; }
+.batchCode summary [data-state="intervention"], .batchCode summary [data-state="failed"] { background: #fbefdf; color: #874322; }

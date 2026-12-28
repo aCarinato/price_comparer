@@ -45,13 +45,16 @@ function locationKey(href: string): string | undefined {
   return krampProductUrl(`${url.origin}${pathname}`);
 }
 
-export async function collectKramp(query: string, windowId?: number): Promise<KrampLookupOutcome> {
+export async function collectKramp(query: string, windowId?: number, cancellation?: AbortSignal): Promise<KrampLookupOutcome> {
   const startedAt = Date.now();
   const controller = new AbortController();
   const { signal } = controller;
   const stop = (status: KrampLookupStatus) => {
     if (!signal.aborted) controller.abort(new LookupStopped(status));
   };
+  const cancel = () => stop("navigation_error");
+  cancellation?.addEventListener("abort", cancel, { once: true });
+  if (cancellation?.aborted) cancel();
   const deadline = setTimeout(() => stop("timeout"), KRAMP_EXTENSION_TIMEOUT_MS);
   const products: KrampChromeProduct[] = [];
   let ownedTab: OwnedSupplierTab | undefined;
@@ -246,12 +249,14 @@ export async function collectKramp(query: string, windowId?: number): Promise<Kr
   browser.permissions.onRemoved.addListener(onPermissionRemoved);
   try {
     if (!await bounded(() => browser.permissions.contains(krampPermissions()))) return outcome("permission_denied");
+    signal.throwIfAborted();
     ownedTab = await OwnedSupplierTab.create({
-      windowId, isAllowedLocation,
+      cancellation, windowId, isAllowedLocation,
       isUrlUnavailable: tab => Boolean(target) && Date.now() - navigatingSince >= SETTLE_MS &&
         tab.status === "complete" && !tab.url && !tab.pendingUrl,
       onTerminal: terminal => stop(terminal.status),
     });
+    signal.throwIfAborted();
     if (!ownedTab) return outcome("navigation_error");
     const tab = ownedTab;
 
@@ -311,6 +316,7 @@ export async function collectKramp(query: string, windowId?: number): Promise<Kr
     const reason = signal.aborted ? signal.reason : error;
     return outcome(reason instanceof LookupStopped ? reason.status : "navigation_error");
   } finally {
+    cancellation?.removeEventListener("abort", cancel);
     clearTimeout(deadline);
     if (ownedTab) await Promise.race([ownedTab.closeIfOwned(), pause(1_000)]);
     ownedTab?.dispose();

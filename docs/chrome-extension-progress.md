@@ -511,3 +511,77 @@ The initial combined fixture put Kramp's empty text directly in the main contain
 | Granit Parts | Chrome in foreground | Parser, protocol, Chromium and combined offer case | Earlier Chrome run returned nine offers for `698369` | Pending | Pending | Keep tab selected. It can remain open if all expected prices are missing. |
 
 Phase 6 ends here. Native desktop prompts, signed-in comparisons using the new interface and Windows behavior remain unverified. The comparison lives only in the current page and worker. Reloading can interrupt it. Phase 7 scheduling and persistence remain deferred.
+
+## Phase 7 — Progressive batch searches, 2026-12-28
+
+**Status — implemented in pilot 0.7.0, protocol 1. Live batch verification pending.** No live supplier searches, account changes, or AI calls were made during implementation. The operator's earlier single-code comparison of `698369` with Tecno Garden and Kramp showed six offers and a partial heading in both methods. Tecno Garden confirmed three results in each screenshot. The operator reported matching results. This is single-code evidence only.
+
+### What changed
+
+- [Capabilities](../lib/providers/capabilities.ts) and the [provider](../lib/providers/search.ts) route two to ten distinct Chrome references to one extension request. Single-code Chrome still uses the Phase 6 flow, including its original version gates and Granit in the foreground. With multiple codes the form explicitly asks the operator to deselect Granit. Playwright's ten-code batch, local API routes, local sessions and AI execution are unchanged.
+- The [batch protocol](../lib/extension/batch-protocol.ts) and [worker](../extension/entrypoints/background.ts) require an exact permitted loopback origin, top-level page, tab, document, protocol, request ID, exact keys, valid references and an allowlisted supplier set. Only `START_BATCH` accepts up to 4 KiB to fit ten Unicode references. Other requests retain the 512-byte cap. The form trims lines and keeps the first occurrence of each identical code. Duplicate or malformed entries on the wire are rejected.
+- One submit gesture authorizes exactly the selected product and supplier pairs. The worker asks Chrome to check the gesture through the shared scripting permission synchronously. Site access is enabled separately and checked again before each task. A missing grant opens no supplier tab. There are no retry, add-task or arbitrary navigation commands. Start IDs are consumed in the extension session even after results are cleared. The extension generates the run ID. Each cell has one attempt identified by run, reference index and supplier. The original origin, app tab and run ID are required for status, cancellation and clearing. A new document in the same tab can reconnect.
+- The [scheduler](../extension/batch/scheduler.ts) serializes state changes and runs supplier work independently. Its global cap is four and the three supported suppliers can each run one task at a time. Starting delays **after the previous task finishes** are 1 second for Tecno Garden, 1.5 for Errezeta and 2 for Kramp, set in `chromeBatchDelayMs`. These are initial conservative settings, subject to supplier restrictions. A separate lock excludes single lookups, comparisons, permission prompts and overlapping batches while work or cleanup is active.
+- [Tab ownership](../extension/suppliers/owned-tab.ts) stays with each connector. A fresh inactive tab per task preserves the current home, access, document and query checks. Reuse would require resetting Tecno Garden's filter listeners and the other connectors' navigation and document guards. There is at most one working tab per active supplier during normal operation. A batch waits for the initial blank tab to finish loading before navigating. The connector closes only its own still-controlled tab. Selecting a working tab releases it. Opening a separate tab for the same site should leave ownership unchanged. The earlier reported Kramp interruption could not be attributed to a separate tab from the error alone.
+- Each completed outcome is published independently. The [Italian view](../app/chrome-batch.tsx) polls every 750 ms after the first check, shows an expandable row per code, and reuses the [offer cards](../app/search-client.tsx). Supplier replies are validated against task ID, version, fields, size and supplier URLs before parsing and again on retrieval. Matching, price interpretation and classification are shared with single searches. A guard for a missing regex capture in the Tecno Garden parser allows that parser to compile under the extension's stricter TypeScript settings. No price ranking is added.
+- The six counts are disjoint. **Completate** includes success, partial results and confirmed empty searches. **Errori** includes navigation, timeout, extraction or interrupted work. **Da verificare** includes login, access restrictions, permission problems, takeover or closure of a working tab, and skipped tasks for that supplier. The supplier's first affected row explains the interruption. Other queues continue. **Annullate** covers unfinished work on cancellation. The progress numerator counts all terminal tasks. The denominator is distinct references times selected suppliers. **In attesa** and **In corso** account for the remainder. No automatic retries occur. After resolving the issue, explicitly submit only the missing pairs.
+
+### Local lifetime and limits
+
+The pilot adds `storage` for `chrome.storage.session` and `alarms` for a one-minute wake-up while work is pending. The [runtime](../extension/batch/runtime.ts) persists the exact selection, owner, timestamps, claims and bounded connector replies. Short timers handle normal pacing. Claims are saved before any supplier action. The app keeps only the batch ID in tab-scoped session storage. Reloading the same app tab restores the form and results without starting another search. Closing the app tab can leave the authorized batch running without a way to reattach from a new tab.
+
+**Annulla batch** stops dispatch and aborts active connectors. The scheduler ignores late responses and preserves prior outcomes. **Cancella risultati Chrome** removes the retained snapshot. A new batch replaces the last one. Only the last batch is held in the extension session. A 4 MiB snapshot budget reserves space for terminal states. If a reply would exceed the budget its task fails and prior results remain available. No offers are sent to the local search APIs.
+
+On worker wake, waiting queues can proceed with their remaining delay. A previously running task and its remaining supplier queue are marked failed because a new worker cannot establish continued tab ownership. An interrupted working tab may remain open. No old tab is adopted or closed. A 30-minute overall limit stops stale dispatch. Disabling or reloading the extension and restarting Chrome can lose the session. Use one Chrome profile and consistent supplier accounts throughout a run. Clear results before switching accounts. Login is checked for each task. Account identity continuity across manual account changes, reconciliation of orphaned tabs, browser restart and robust recovery remain Phase 8 work.
+
+### Manual verification in the operator's Chrome profile
+
+Use authorized accounts and references. Check the supplier's terms and stop at any restriction. Examples below are test inputs, with no expectation that each supplier stocks every code.
+
+1. From the project root run `npm run extension:build`. In `chrome://extensions/` enable developer mode and reload Ricambi Chiari, or load the unpacked folder `/Users/alessandrocarinato/Documents/Projects/price_comparer/extension/.output/chrome-mv3-pilot`. Check ID `iecaedgjnjaihdmjignbdnkkbkemnmkd`. Run `npm run dev`, open `http://127.0.0.1:3000`, refresh and check **Versione 0.7.0** and **Protocollo 1**.
+2. Select **Chrome Extension**. Sign in manually at [Tecno Garden](https://www.tecnogarden.com/), [Errezeta Garden](https://errezetagarden.com/) and [Kramp](https://www.kramp.com/shop-it/it) in that profile as needed. Click **Abilita** for each selected site. **Sito abilitato** confirms permission only. Playwright and the regular Chrome profile maintain separate sessions, so one method may need a login when the other already has access.
+3. **Five codes, two suppliers.** Select only Tecno Garden and Kramp. Paste the first five lines below, click **Cerca 5 codici** once and expect five rows and ten tasks. Open the first row as soon as one cell finishes. Verify earlier results are readable while other cells still show **In corso**. Check any partial offers and missing prices against the portal once the run finishes.
+4. **Ten codes, all supported suppliers.** Select Tecno Garden, Errezeta Garden and Kramp. Paste all ten lines. Check Granit temporarily and verify the submit button is disabled with an explanation, then uncheck it. Click **Cerca 10 codici** once. Expect ten rows and 30 tasks. Refresh the app tab during the run, keeping the same origin. Check that completed cells remain and progress continues. At the end, pending and running should both be zero and the four terminal counts should sum to 30. Check the distinct suffixes `/1` and `/10`. Clear the retained results after inspection.
+
+```text
+698369
+35061504
+182004340/1
+182004340/10
+35061508
+135061504/0
+35061504/0
+1134922801
+640077
+680079
+```
+
+5. **One supplier fails during the run.** Repeat the five-code test with two signed-in suppliers. After at least one Kramp result, deliberately close only the next extension-created Kramp tab while it is working. Expect an interruption on that code and **Da verificare** for the remaining Kramp tasks. The prior Kramp result should stay visible and Tecno Garden should continue. For a login case, start a separate two-code test with one supplier signed out. Check **Accesso richiesto** and its manual portal link. Sign in manually before starting a fresh request.
+6. **Cancel after partial completion.** Repeat the ten-code selection. Once a cell finishes and others are running, expand the completed row, note its offers, and click **Annulla batch**. Expect **Batch Chrome annullato**, no pending or running work, no further tab creation, and the same completed offers. Wait for tab cleanup and refresh the same app tab. Verify cancelled cells remain cancelled. Click **Cancella risultati Chrome** and refresh again to confirm removal.
+7. **Observe tab behavior.** Before a run, open your own supplier tabs and note their addresses. Keep the app selected during the test. Watch for up to three inactive working tabs, one per supplier, closing and reopening between codes. Personal tabs should remain untouched. In a separate test, select a working tab deliberately. The extension should release it and stop that supplier. Leave the released tab open until you verify the extension no longer navigates or closes it. Granit remains available for one code only and its working tab must stay selected.
+
+### Offline checks and observations
+
+Tests used Node 22.12.0, Next.js 16.5.3 and disposable Chromium profiles. The sandbox aborted Chromium on launch, so the browser suites ran outside it with public DNS disabled and synthetic pages. The unified test serves the static Next build from disk and intercepts all local APIs. Temporary copies of the pilot pregrant only the permissions needed by the relevant fixture.
+
+| Check | Outcome |
+|---|---|
+| `npm run typecheck`, `npm run extension:check`, `npm run lint`, `git diff --check` | Passed. |
+| `npm test`, `npm run extension:test` | 73 passed overall, including 42 extension tests. The [nine new tests](../tests/extension-batch.test.ts) exercise validation, two and ten codes, duplicate entries and messages, different concurrency limits, virtual pacing, a delayed supplier, partial multi-offer results, access failures, cancellation, late replies and restoration in a fresh scheduler. |
+| `NEXT_TELEMETRY_DISABLED=1 npm run build` | Passed. The static home page and the existing three API routes built successfully. |
+| `npm run extension:build`, `npm run extension:build:production` | Both bundle and manifest checks passed. The pilot has the two loopback origins, two scheduling permissions and four optional supplier hosts. The production manifest has no external origins or permissions. |
+| `npm run extension:test:browser`, `npm run test:kramp:offline` | All four existing extension connector suites and the five Playwright Kramp cases passed. |
+| `npm run test:search:offline` after the app and pilot builds | The [built UI fixture](../scripts/test-unified-search.mjs) passed method switching, the existing Playwright batch cancellation, single Chrome comparison, gesture enforcement, missing permission and duplicate start checks. Ten synthetic codes plus one duplicate produced 30 confirmed empty results, exactly one request per distinct pair, across three queues. The fixture checked progressive rows, narrow layout, cross-tab denial, refresh, explicit clearing, cancellation, stable late status and tab cleanup. In a separate six-task run, Errezeta expired on the second code. Four tasks completed, two required intervention and Tecno Garden finished all three. No Chrome searches reached a server route. |
+
+Early combined browser runs finished 28 of 30 tasks successfully. A trace showed some new blank tabs never completed their first navigation. Waiting for the initial document before navigating a batch tab resolved this in subsequent controlled runs. No task was retried. The gesture fixture also avoids Playwright interaction while automatic requests are being sent and confirms that the page has no user activation for the automatic batch attempt. Synthetic empty results exercise task execution. Multi-offer and partial data are covered separately by scheduler and connector fixtures.
+
+### Current supplier matrix
+
+| Supplier | Implemented | Offline tests | Live authenticated | Repeated reliability | Windows | Limitations |
+|---|---|---|---|---|---|---|
+| Tecno Garden | Background batch and existing single methods | Ten-code run, expiry isolation and connector suite | Earlier single-code parity, batch pending | Pending | Pending | Check pricing basis and permissions in the operator profile. |
+| Errezeta Garden | Background batch and existing single methods | Ten-code run, mid-batch expiry and connector suite | Earlier single-code portal comparisons, batch pending | Pending | Pending | Verify variants, packaging and session expiry. |
+| Kramp | Background batch and existing single methods | Ten-code run, cancellation, both connector suites | Earlier single-code parity, batch pending | Pending | Pending | Check missing net prices and avoid selecting working tabs. |
+| Granit Parts | Supervised foreground single-code Chrome only | Combined comparison, connector suite and batch rejection | Earlier single-code offer check | Pending | Pending | No reliable unattended workflow. A tab with missing prices may remain open. |
+
+Phase 7 stops here. The next step is the operator's five-code check above. Phase 8 recovery hardening has not started.

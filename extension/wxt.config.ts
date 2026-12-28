@@ -12,7 +12,7 @@ export default defineConfig({
   manifest: ({ browser, mode }) => ({
     name: "Ricambi Chiari — Connessione locale",
     description: "Connette in modo sicuro Ricambi Chiari al browser Chrome locale.",
-    permissions: [],
+    permissions: browser === "chrome" && mode === "pilot" ? ["storage", "alarms"] : [],
     host_permissions: [],
     ...(browser === "chrome" ? { key: extensionConfig.publicKey } : {}),
     ...(browser === "chrome" && mode === "pilot"

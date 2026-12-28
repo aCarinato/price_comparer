@@ -89,11 +89,15 @@ type PageRead = { documentId: string; page: TecnoGardenPage };
 export async function collectTecnoGarden(
   query: string,
   windowId?: number,
+  cancellation?: AbortSignal,
 ): Promise<TecnoGardenLookupOutcome> {
   const startedAt = Date.now();
   const controller = new AbortController();
   const { signal } = controller;
   const stop = (status: TecnoGardenLookupStatus) => controller.abort(new LookupStopped(status));
+  const cancel = () => stop("navigation_error");
+  cancellation?.addEventListener("abort", cancel, { once: true });
+  if (cancellation?.aborted) cancel();
   const timeout = setTimeout(() => stop("timeout"), TECNO_GARDEN_EXTENSION_TIMEOUT_MS);
   let ownedTab: OwnedSupplierTab | undefined;
   let tabId: number | undefined;
@@ -259,8 +263,9 @@ export async function collectTecnoGarden(
   }
 
   try {
+    signal.throwIfAborted();
     ownedTab = await OwnedSupplierTab.create({
-      windowId,
+      cancellation, windowId,
       isAllowedLocation: isOwnedLocation,
       isUrlUnavailable: tab => !opening && tab.status === "complete" && !tab.url && !tab.pendingUrl,
       onTerminal: onTabTerminal,
@@ -357,6 +362,7 @@ export async function collectTecnoGarden(
     if (reason instanceof LookupStopped) return outcome(reason.status);
     return outcome("navigation_error");
   } finally {
+    cancellation?.removeEventListener("abort", cancel);
     clearTimeout(timeout);
     if (ownedTab) {
       await Promise.race([ownedTab.closeIfOwned(), pause(1_000)]);

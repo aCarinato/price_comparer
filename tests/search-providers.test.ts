@@ -30,7 +30,7 @@ test("capabilities match installed adapters, batch support and foreground Granit
   assert.deepEqual(SUPPLIER_IDS.filter(id => supportsMethod(id, "agent")), ["tecnogarden", "errezeta"]);
   assert.ok(SUPPLIER_IDS.every(id => supportsMethod(id, "chrome_extension")));
   for (const id of SUPPLIER_IDS) {
-    assert.equal(supportsMethod(id, "chrome_extension", true), false);
+    assert.equal(supportsMethod(id, "chrome_extension", true), id !== "granit");
     assert.equal(supportsMethod(id, "agent", true), false);
     assert.equal(supportsMethod(id, "deterministic", true), id !== "granit");
   }

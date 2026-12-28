@@ -254,7 +254,7 @@ try {
   const manifestPath = join(granted, "manifest.json");
   const manifest = JSON.parse(await readFile(manifestPath, "utf8"));
   // The actual pilot remains unchanged. This copy grants only scripting and the storefront host.
-  manifest.permissions = ["scripting"];
+  manifest.permissions.push("scripting");
   manifest.host_permissions = [`${KRAMP_BASE_URL}/*`];
   manifest.optional_permissions = manifest.optional_permissions.filter(permission => permission !== "scripting");
   manifest.optional_host_permissions = manifest.optional_host_permissions.filter(host => host !== `${KRAMP_BASE_URL}/*`);

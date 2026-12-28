@@ -39,13 +39,16 @@ class LookupStopped extends Error {
   }
 }
 
-export async function collectErrezeta(query: string, windowId?: number): Promise<ErrezetaLookupOutcome> {
+export async function collectErrezeta(query: string, windowId?: number, cancellation?: AbortSignal): Promise<ErrezetaLookupOutcome> {
   const startedAt = Date.now();
   const controller = new AbortController();
   const { signal } = controller;
   const stop = (status: ErrezetaLookupStatus) => {
     if (!signal.aborted) controller.abort(new LookupStopped(status));
   };
+  const cancel = () => stop("navigation_error");
+  cancellation?.addEventListener("abort", cancel, { once: true });
+  if (cancellation?.aborted) cancel();
   const timeout = setTimeout(() => stop("timeout"), ERREZETA_EXTENSION_TIMEOUT_MS);
   const products: ErrezetaChromeProduct[] = [];
   let ownedTab: OwnedSupplierTab | undefined;
@@ -165,12 +168,14 @@ export async function collectErrezeta(query: string, windowId?: number): Promise
   }
 
   try {
+    signal.throwIfAborted();
     ownedTab = await OwnedSupplierTab.create({
-      windowId,
+      cancellation, windowId,
       isAllowedLocation,
       isUrlUnavailable: tab => !opening && tab.status === "complete" && !tab.url && !tab.pendingUrl,
       onTerminal: terminal => stop(terminal.status),
     });
+    signal.throwIfAborted();
     if (!ownedTab) return outcome("navigation_error");
     browser.permissions.onRemoved.addListener(onPermissionRemoved);
 
@@ -243,6 +248,7 @@ export async function collectErrezeta(query: string, windowId?: number): Promise
     if (reason instanceof LookupStopped) return outcome(reason.status);
     return outcome("navigation_error");
   } finally {
+    cancellation?.removeEventListener("abort", cancel);
     clearTimeout(timeout);
     if (ownedTab) await Promise.race([ownedTab.closeIfOwned(), pause(1_000)]);
     ownedTab?.dispose();

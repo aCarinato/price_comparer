@@ -42,7 +42,8 @@ assert(manifest.manifest_version === 3, "The build must use Manifest V3.");
 assert(manifest.version === packageJson.version, "The manifest version must match package.json.");
 assert(manifest.key === config.publicKey, "The stable development public key is missing.");
 assert(manifest.background?.service_worker === "background.js", "The service worker entrypoint is missing.");
-assert(!manifest.permissions || manifest.permissions.length === 0, "Unexpected extension permissions found.");
+assert(JSON.stringify([...(manifest.permissions ?? [])].sort()) ===
+  (mode === "pilot" ? '["alarms","storage"]' : "[]"), "Unexpected extension permissions found.");
 assert(!manifest.host_permissions || manifest.host_permissions.length === 0, "Unexpected host permissions found.");
 assert(!manifest.content_scripts, "Supplier code must only be injected into owned tabs.");
 

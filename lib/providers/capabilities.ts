@@ -13,8 +13,8 @@ export const METHODS = {
     description: "Ricerca deterministica, fino a 10 codici per volta.",
   },
   chrome_extension: {
-    label: "Chrome Extension", authentication: "chrome", single: true, batch: false,
-    description: "Un codice con le sessioni del tuo profilo Chrome.",
+    label: "Chrome Extension", authentication: "chrome", single: true, batch: true,
+    description: "Fino a 10 codici con il tuo profilo Chrome. Granit solo per un codice.",
   },
   agent: {
     label: "Agente AI", authentication: "local", single: true, batch: false,
@@ -26,33 +26,50 @@ export const METHODS = {
 
 export const SUPPLIERS = {
   tecnogarden: {
+    chromeBatchDelayMs: 1000,
     name: "Tecno Garden", url: TECNO_GARDEN_BASE_URL,
     methods: ["deterministic", "chrome_extension", "agent"], foreground: false, minVersion: "0.2.0",
   },
   errezeta: {
+    chromeBatchDelayMs: 1500,
     name: "Errezeta Garden", url: ERREZETA_BASE_URL,
     methods: ["deterministic", "chrome_extension", "agent"], foreground: false, minVersion: "0.4.0",
   },
   kramp: {
+    chromeBatchDelayMs: 2000,
     name: "Kramp", url: KRAMP_SHOP_URL,
     methods: ["deterministic", "chrome_extension"], foreground: false, minVersion: "0.5.0",
   },
   granit: {
+    chromeBatchDelayMs: null,
     name: "Granit", url: GRANIT_BASE_URL,
     methods: ["chrome_extension"], foreground: true, minVersion: "0.3.4",
   },
 } satisfies Record<ResultSupplierId, {
-  name: string; url: string; methods: ExecutionMethod[]; foreground: boolean; minVersion: string;
+  name: string; url: string; methods: ExecutionMethod[]; foreground: boolean; minVersion: string; chromeBatchDelayMs: number | null;
 }>;
 
 export const SUPPLIER_IDS = Object.keys(SUPPLIERS) as ResultSupplierId[];
 export const METHOD_IDS = Object.keys(METHODS) as ExecutionMethod[];
+export const BATCH_VERSION = "0.7.0";
+export type ChromeBatchSupplier = {
+  [K in ResultSupplierId]: typeof SUPPLIERS[K]["chromeBatchDelayMs"] extends number ? K : never
+}[ResultSupplierId];
+
 export const COMPARISON_VERSION = "0.6.0";
 
 export function supportsMethod(supplier: unknown, method: ExecutionMethod, batch = false): supplier is ResultSupplierId {
   if (typeof supplier !== "string" || !Object.hasOwn(SUPPLIERS, supplier) || !Object.hasOwn(METHODS, method)) return false;
+  if (batch && method === "chrome_extension") {
+    const site = SUPPLIERS[supplier as ResultSupplierId];
+    if (site.foreground || site.chromeBatchDelayMs === null) return false;
+  }
   const methods: ExecutionMethod[] = SUPPLIERS[supplier as ResultSupplierId].methods;
   return methods.includes(method) && (batch ? METHODS[method].batch : METHODS[method].single);
+}
+
+export function isChromeBatchSupplier(id: unknown): id is ChromeBatchSupplier {
+  return supportsMethod(id, "chrome_extension", true);
 }
 
 export const LOCAL_SUPPLIERS = SUPPLIER_IDS.filter((id): id is SupplierId => supportsMethod(id, "deterministic"));

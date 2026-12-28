@@ -150,6 +150,7 @@ export function createPingRequest(requestId: string): PingRequest {
 export function validateExternalEnvelope(
   message: unknown,
   sender: ExternalMessageSender,
+  maxBytes = EXTENSION_MAX_MESSAGE_BYTES,
 ): { ok: true; origin: string; requestId: string; message: Record<string, unknown> } | RequestRejection {
   const requestId = requestIdFrom(message);
   const origin = validateSenderOrigin(sender);
@@ -171,7 +172,7 @@ export function validateExternalEnvelope(
       requestId,
     };
   }
-  if (byteLength > EXTENSION_MAX_MESSAGE_BYTES) {
+  if (byteLength > maxBytes) {
     return {
       ok: false,
       code: "MESSAGE_TOO_LARGE",

@@ -1,5 +1,7 @@
 import { browser, type Browser } from "wxt/browser";
 import { defineBackground } from "wxt/utils/define-background";
+import { BATCH_COMMANDS, batchReply, validateBatchRequest } from "../../lib/extension/batch-protocol";
+import { createBatchScheduler } from "../batch/runtime";
 import { accessReply, comparisonLookupId, validateAccessRequest } from "../../lib/extension/access-protocol";
 import type { ResultSupplierId } from "../../lib/suppliers/types";
 import { isRecord, protocolErrorResponse, respondToExternalMessage } from "../../lib/extension/protocol";
@@ -58,6 +60,7 @@ const permissionsFor = {
 
 export default defineBackground(() => {
   if (import.meta.env.MODE !== "pilot") return;
+  const batches = createBatchScheduler();
   const recentRequests = new Set<string>();
   let lookupActive = false;
   // Only the initiating document may spend these single-use IDs, for this reference.
@@ -78,6 +81,46 @@ export default defineBackground(() => {
   browser.runtime.onMessageExternal.addListener((message, sender, sendResponse) => {
     const version = browser.runtime.getManifest().version;
     if (!lookupActive && comparison && Date.now() >= comparison.expiresAt) comparison = undefined;
+    if (isRecord(message) && BATCH_COMMANDS.some(command => message.type === command)) {
+      const validation = validateBatchRequest(message, sender);
+      if (!validation.ok) {
+        sendResponse(protocolErrorResponse(validation, version));
+        return false;
+      }
+      const { request, origin } = validation;
+      const deny = () => sendResponse(batchReply(request.requestId, version, null, false));
+      const tabId = sender.tab?.id;
+      const windowId = sender.tab?.windowId;
+      if (!sender.documentId || tabId === undefined || windowId === undefined) {
+        deny();
+        return false;
+      }
+      // A refreshed document in the same tab can read or stop this batch, never add tasks.
+      const owner = { origin, tabId, windowId };
+      if (request.type !== "START_BATCH") {
+        void batches.control(owner, request.batchId, request.type).then(batch => {
+          if (batch === undefined) deny();
+          else sendResponse(batchReply(request.requestId, version, batch, true));
+        }, deny);
+        return true;
+      }
+      if (lookupActive || comparison || batches.busy || recentRequests.has(request.requestId)) {
+        deny();
+        return false;
+      }
+      lookupActive = true;
+      remember(request.requestId);
+      // Preserve Chrome's submit gesture before awaiting worker restoration or storage.
+      void requestSupplierAccess({ permissions: ["scripting"] }, 30_000)
+        .then(granted => granted ? batches.start(owner, request.requestId, request) : undefined)
+        .then(batch => {
+          lookupActive = false;
+          if (batch) sendResponse(batchReply(request.requestId, version, batch, true));
+          else deny();
+        }, () => { lookupActive = false; deny(); });
+      return true;
+    }
+
     if (isRecord(message) && (message.type === "CHECK_SUPPLIER_PERMISSION" ||
         message.type === "ENABLE_SUPPLIER" || message.type === "AUTHORIZE_COMPARISON")) {
       const validation = validateAccessRequest(message, sender);
@@ -93,7 +136,7 @@ export default defineBackground(() => {
       }
       const tabId = sender.tab?.id;
       const documentId = sender.documentId;
-      if (lookupActive || comparison || recentRequests.has(request.requestId) || !documentId || tabId === undefined) {
+      if (lookupActive || batches.busy || comparison || recentRequests.has(request.requestId) || !documentId || tabId === undefined) {
         reply(false);
         return false;
       }
@@ -103,16 +146,17 @@ export default defineBackground(() => {
       // Only Enable may ask for a new site. Check each site's grant again before use.
       const permissions = request.type === "AUTHORIZE_COMPARISON"
         ? { permissions: ["scripting" as const] } : permissionsFor[request.supplier]();
-      void requestSupplierAccess(permissions, 30_000).then(granted => {
-        if (granted && request.type === "AUTHORIZE_COMPARISON") {
-          comparison = {
-            id: request.requestId, documentId, tabId, partNumber: request.partNumber,
-            remaining: new Set(request.suppliers), expiresAt: Date.now() + 10_000,
-          };
-        }
-        lookupActive = false;
-        reply(granted);
-      });
+      void Promise.all([requestSupplierAccess(permissions, 30_000), batches.ready])
+        .then(([granted]) => granted && !batches.busy, () => false).then(granted => {
+          if (granted && request.type === "AUTHORIZE_COMPARISON") {
+            comparison = {
+              id: request.requestId, documentId, tabId, partNumber: request.partNumber,
+              remaining: new Set(request.suppliers), expiresAt: Date.now() + 10_000,
+            };
+          }
+          lookupActive = false;
+          reply(granted);
+        });
       return true;
     }
 
@@ -131,7 +175,7 @@ export default defineBackground(() => {
       collect: () => Promise<unknown>,
     ) {
       const { requestId } = request;
-      if (lookupActive || recentRequests.has(requestId)) {
+      if (lookupActive || batches.busy || recentRequests.has(requestId)) {
         sendResponse(emptyResult("busy"));
         return false;
       }
@@ -148,7 +192,10 @@ export default defineBackground(() => {
       lookupActive = true;
       const permissions = permissionsFor[supplier]();
       const access = grant ? browser.permissions.contains(permissions) : requestSupplierAccess(permissions, permissionTimeoutMs);
-      void access.then(granted => granted ? collect() : emptyResult("permission_denied"))
+      void Promise.all([access, batches.ready]).then(([granted]) => {
+        if (batches.busy) return emptyResult("busy");
+        return granted ? collect() : emptyResult("permission_denied");
+      })
         .catch(() => emptyResult("navigation_error")).then(reply => {
           if (grant?.remaining.size) grant.expiresAt = Date.now() + 10_000;
           else comparison = undefined;

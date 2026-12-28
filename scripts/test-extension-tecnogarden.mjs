@@ -244,7 +244,7 @@ try {
   await cp(pilot, configuredExtension, { recursive: true });
   const manifestPath = join(configuredExtension, "manifest.json");
   const manifest = JSON.parse(await readFile(manifestPath, "utf8"));
-  manifest.permissions = manifest.optional_permissions;
+  manifest.permissions.push(...manifest.optional_permissions);
   manifest.host_permissions = manifest.optional_host_permissions;
   delete manifest.optional_permissions;
   delete manifest.optional_host_permissions;

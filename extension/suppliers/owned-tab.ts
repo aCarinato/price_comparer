@@ -9,6 +9,7 @@ interface OwnedTabOptions {
   windowId?: number;
   openerTabId?: number;
   foreground?: boolean;
+  cancellation?: AbortSignal;
   isAllowedLocation(url: string): boolean;
   isUrlUnavailable(tab: Browser.tabs.Tab): boolean;
   onTerminal(terminal: OwnedTabTerminal): void;
@@ -20,6 +21,7 @@ export class OwnedSupplierTab {
   readonly id: number;
   private owned = true;
   private closing = false;
+  private initialNavigation = true;
   private terminalSent = false;
 
   private constructor(
@@ -100,8 +102,21 @@ export class OwnedSupplierTab {
   }
 
   async navigate(url: string): Promise<Browser.tabs.Tab | undefined> {
-    await this.current();
-    if (!this.owned) throw new Error("Owned tab was released.");
+    let tab = await this.current();
+    // tabs.create can resolve before the initial blank document commits.
+    // Wait for that document before issuing the first supplier navigation.
+    if (this.initialNavigation && this.options.cancellation) {
+      const deadline = Date.now() + 3_000;
+      while (this.owned && tab.status !== "complete") {
+        this.options.cancellation.throwIfAborted();
+        if (Date.now() >= deadline) throw new Error("Working tab did not finish opening.");
+        await pause(50);
+        tab = await this.current();
+      }
+    }
+    this.options.cancellation?.throwIfAborted();
+    this.initialNavigation = false;
+    if (!this.owned || this.closing) throw new Error("Owned tab was released.");
     return browser.tabs.update(this.id, { url });
   }
 

@@ -30,7 +30,7 @@ function captureLabel(text: string, label: string, nextLabels: string[]): string
   const boundary = nextLabels.map((item) => item.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|");
   const pattern = new RegExp(`${escaped}\\s*:?\\s*([\\s\\S]*?)(?=\\n\\s*(?:${boundary})\\s*:|$)`, "i");
   const match = text.match(pattern);
-  return match ? normalizeWhitespace(match[1].split("\n")[0]) : undefined;
+  return match ? normalizeWhitespace(match[1]?.split("\n")[0] ?? "") : undefined;
 }
 
 function captureLine(text: string, patterns: RegExp[]): string | undefined {

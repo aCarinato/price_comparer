@@ -25,7 +25,8 @@ import { errezetaSearchResponse } from "./errezeta-result";
 import { KRAMP_REPLY_TIMEOUT_MS, isKrampPartNumber, krampLookupRequest, validateKrampLookupReply } from "./kramp-protocol";
 import { krampSearchResponse } from "./kramp-result";
 import type { DisplaySupplierLookupResult, ResultSupplierId, SearchResponse } from "../suppliers/types";
-import { atLeastVersion, COMPARISON_VERSION, SUPPLIERS, supplierAvailability } from "../providers/capabilities";
+import { atLeastVersion, BATCH_VERSION, COMPARISON_VERSION, SUPPLIERS, supplierAvailability } from "../providers/capabilities";
+import { batchRequest, validateBatchReply, type BatchOperation, type ChromeBatchView } from "./batch-protocol";
 import { accessRequest, comparisonLookupId, validateAccessReply, type AccessOperation } from "./access-protocol";
 
 export interface ChromeExternalRuntime {
@@ -122,6 +123,31 @@ export async function authorizeComparison(partNumber: string, suppliers: ResultS
   const granted = await chromeAccess({ type: "AUTHORIZE_COMPARISON", suppliers, partNumber }, version, requestId);
   if (!granted) throw new Error("Confronto non autorizzato. Verifica i permessi e che non ci siano ricerche in corso in Chrome.");
   return requestId;
+}
+
+export class BatchUnavailableError extends Error {
+  constructor() {
+    super("Batch non disponibile in questa scheda Chrome.");
+  }
+}
+
+export async function chromeBatch(operation: BatchOperation & { type: "CLEAR_BATCH" }, version: string): Promise<true>;
+export async function chromeBatch(operation: BatchOperation, version: string): Promise<ChromeBatchView>;
+export async function chromeBatch(operation: BatchOperation, version: string): Promise<ChromeBatchView | true> {
+  if (!atLeastVersion(version, BATCH_VERSION)) throw new Error(`Aggiorna l’estensione alla versione ${BATCH_VERSION}.`);
+  const runtime = installedRuntime();
+  if (!runtime) throw new ChromeRequestError("extension_unavailable", UNAVAILABLE_MESSAGE);
+  const requestId = newRequestId();
+  const start = operation.type === "START_BATCH";
+  const reply = await sendToChrome(runtime, batchRequest(operation, requestId), start ? 35_000 : 5_000,
+    "L’estensione non ha risposto in tempo. Verifica lo stato del batch.");
+  const result = validateBatchReply(reply, operation, requestId, version);
+  if (result === undefined) throw invalidReply();
+  if (result === false) {
+    if (!start) throw new BatchUnavailableError();
+    throw new Error("Batch non autorizzato. Verifica i permessi e che Chrome non stia già effettuando una ricerca.");
+  }
+  return result;
 }
 
 export async function searchInChrome({ supplier, partNumber, version, comparisonId }: {

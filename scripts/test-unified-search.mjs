@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { chromium } from "playwright";
 import { CHROME_EXTENSION_ID } from "../lib/extension/config.ts";
-import { COMPARISON_VERSION } from "../lib/providers/capabilities.ts";
+import { BATCH_VERSION } from "../lib/providers/capabilities.ts";
 
 const app = "http://127.0.0.1:3000";
 const query = "00698369";
@@ -24,6 +24,14 @@ function noMatches(partNumber, suppliers, method) {
   };
 }
 
+// Even a Playwright locator can evaluate in the document with user activation.
+// Let the synthetic page finish its automatic permission checks first.
+async function probe(page) {
+  const ready = page.waitForEvent("console", event => event.text() === "probe-ready");
+  await page.goto(app + "/probe");
+  await ready;
+}
+
 async function fixture(extension) {
   const context = await chromium.launchPersistentContext("", {
     channel: "chromium", headless: true,
@@ -34,6 +42,10 @@ async function fixture(extension) {
   const visits = [];
   const searches = [];
   const batches = [];
+  const codes = Array.from({ length: 10 }, (_, index) => "00" + (698369 + index));
+  const requests = { tecnogarden: [], errezeta: [], kramp: [] };
+  let holdKramp = false;
+  let expireErrezeta = false;
   let sessions = 0;
   let job;
   const html = (route, body) => route.fulfill({ contentType: "text/html; charset=utf-8", body });
@@ -45,7 +57,7 @@ async function fixture(extension) {
       if (origin === app) {
         if (pathname === "/") return html(route, home);
         if (pathname === "/probe") return html(route, `
-          <button id="enable">Abilita</button><button id="compare">Autorizza</button>
+          <button id="missing">Sito non abilitato</button><button id="enable">Abilita</button><button id="compare">Autorizza</button>
           <script>
             window.send = message => chrome.runtime.sendMessage("${CHROME_EXTENSION_ID}", { protocolVersion: 1, ...message });
             const compare = requestId => send({ type: "AUTHORIZE_COMPARISON", suppliers: ["kramp", "granit"],
@@ -54,7 +66,23 @@ async function fixture(extension) {
             compare("automatic").then(async response => {
               window.automatic = response;
               window.noGesture = await enable("auto-enable");
+              window.probeActive = navigator.userActivation.isActive;
+              window.noBatchGesture = await send({ type: "START_BATCH", partNumbers: ["1", "2"],
+                suppliers: ["kramp"], requestId: "no-batch-gesture" });
+              console.log("probe-ready");
             });
+            document.querySelector("#missing").onclick = async () => {
+              const reply = await send({ type: "START_BATCH", partNumbers: ["1", "2"],
+                suppliers: ["tecnogarden"], requestId: "missing-site" });
+              if (!reply.ok) { window.rejected = true; return; }
+              const batchId = reply.batch.batchId;
+              const poll = async () => {
+                const status = await send({ type: "GET_BATCH_STATUS", batchId, requestId: crypto.randomUUID() });
+                if (status.batch.tasks.some(t => t.state === "pending" || t.state === "running")) setTimeout(poll, 100);
+                else window.missingResult = status.batch.tasks;
+              };
+              await poll();
+            };
             document.querySelector("#enable").onclick = () => enable("site-enable").then(response => window.enabled = response);
             document.querySelector("#compare").onclick = () => compare("manual").then(response => window.manual = response);
           </script>`);
@@ -83,14 +111,49 @@ async function fixture(extension) {
           return route.fulfill({ json: { job } });
         }
       }
+      if (extension === "batch" && origin === "https://www.tecnogarden.com") {
+        if (pathname === "/") return html(route, `<a href="#account">Esci</a>
+          <form action="/catalogo-articoli"><input placeholder="Cerca prodotto"><button type="submit">Cerca</button></form>
+          <div class="ecCatalogComp-cells"></div><script>
+          document.querySelector("form").onsubmit = async event => {
+            event.preventDefault();
+            const filter = new URLSearchParams({fulltextdata: document.querySelector("input").value});
+            await fetch("/Async/Filter/ExecuteFilter", {method:"POST", body:new URLSearchParams({_filters:filter.toString()})});
+            history.pushState({}, "", "/catalogo-articoli");
+            document.querySelector(".ecCatalogComp-cells").innerText = "Nessun Risultato per la ricerca indicata.";
+          };</script>`);
+        if (pathname === "/Async/Filter/ExecuteFilter" && request.method() === "POST") {
+          const fields = new URLSearchParams(request.postData());
+          requests.tecnogarden.push(new URLSearchParams(fields.get("_filters")).get("fulltextdata"));
+          return route.fulfill({ json: {} });
+        }
+      }
       if (extension && request.method() === "GET" && request.isNavigationRequest()) {
         visits.push(pathname);
+        if (extension === "batch" && origin === "https://errezetagarden.com") {
+          const account = '<header><div class="user-info"><a href="/?mylogout=">Esci</a></div></header>';
+          const code = searchParams.get("s");
+          if (!code && pathname === "/") return html(route, account + "<main>Catalogo</main>");
+          if (codes.includes(code)) {
+            requests.errezeta.push(code);
+            if (expireErrezeta && code === codes[1]) return html(route, '<header><a href="/login">Accedi</a></header>');
+            return html(route, account + `<form><input type="search" name="s" value="${code}"></form>
+              <main><div id="js-product-list"><section class="no-products">
+              <p>Non abbiamo trovato prodotti per questa ricerca.</p></section></div></main>`);
+          }
+        }
         if (origin === "https://errezetagarden.com" && pathname === "/") {
           return html(route, '<header><a href="/login">Accedi</a></header><main>Catalogo</main>');
         }
         if (origin === "https://www.kramp.com") {
           const signedIn = '<script id="__NEXT_DATA__" type="application/json">{"props":{"pageProps":{"isLoggedIn":true}}}</script>';
           if (pathname === "/shop-it/it") return html(route, signedIn + "<main>Catalogo</main>");
+          const code = pathname.split("/").at(-1);
+          if (extension === "batch" && pathname.startsWith("/shop-it/it/search/") && codes.includes(code)) {
+            requests.kramp.push(code);
+            if (holdKramp) return html(route, signedIn + "<main>Attendi</main>");
+            return html(route, signedIn + `<main><p>Purtroppo! Non abbiamo trovato risultati per la ricerca “${code}”.</p></main>`);
+          }
           if (pathname === "/shop-it/it/search/" + query) {
             return html(route, signedIn + `<main><p>Purtroppo! Non abbiamo trovato risultati per la ricerca “${query}”.</p></main>`);
           }
@@ -163,8 +226,79 @@ async function fixture(extension) {
       assert.equal(searches[1].method, "deterministic");
       assert.equal(await input.inputValue(), query);
       console.log("PASS missing extension, local methods, supplier choices, reference, overlap and batch cancellation");
+    } else if (extension === "batch") {
+      await text("Versione " + BATCH_VERSION);
+      const pagesBefore = context.pages().length;
+      const checks = sessions;
+      await input.fill([...codes, query].join("\n"));
+      await page.getByRole("button", { name: "Cerca 10 codici" }).click();
+      await text("Batch Chrome in corso");
+      const rows = page.locator("details");
+      assert.equal(await rows.count(), 10);
+      await rows.first().locator("summary").click();
+      await text("Tecno Garden: Nessun risultato");
+      assert.ok(await method("deterministic").isDisabled());
+      await page.setViewportSize({ width: 390, height: 840 });
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+      await page.setViewportSize({ width: 1280, height: 850 });
+      const batchId = await page.evaluate(() => sessionStorage.getItem("ricambi.chrome.batch"));
+      const send = (target, message) => target.evaluate(({ id, message }) =>
+        chrome.runtime.sendMessage(id, { protocolVersion: 1, requestId: crypto.randomUUID(), ...message }),
+        { id: CHROME_EXTENSION_ID, message });
+      assert.equal((await send(page, { type: "LOOKUP_KRAMP", partNumber: query })).outcome.status, "busy");
+      const peer = await context.newPage();
+      await probe(peer);
+      assert.equal((await send(peer, { type: "CANCEL_BATCH", batchId })).ok, false);
+      await peer.close();
+      await page.reload();
+      await text("Batch Chrome in corso");
+      assert.equal(await input.inputValue(), codes.join("\n"));
+      assert.ok(await method("chrome_extension").isChecked());
+      await page.getByText("30 di 30 ricerche concluse").waitFor({ timeout: 115_000 });
+      const snapshot = await send(page, { type: "GET_BATCH_STATUS", batchId });
+      assert.deepEqual(snapshot.batch.tasks.filter(task => task.state !== "completed"), []);
+      assert.equal(await rows.locator('[data-state="completed"]').count(), 30);
+      for (const supplier of parts) assert.deepEqual(requests[supplier], codes);
+      assert.equal(context.pages().length, pagesBefore);
+      assert.equal(sessions, checks);
+      console.log("PASS 30 independent Chrome tasks, deduplication, progressive UI, cross-tab denial, refresh and cleanup");
+      await page.getByRole("button", { name: "Cancella risultati Chrome" }).click();
+      await page.getByText("Batch Chrome terminato").waitFor({ state: "hidden" });
+      assert.equal((await send(page, { type: "GET_BATCH_STATUS", batchId })).ok, false);
+      holdKramp = true;
+      await input.fill(codes.slice(0, 3).join("\n"));
+      await submit.click();
+      await rows.first().locator("summary").click();
+      await text("Tecno Garden: Nessun risultato");
+      await page.getByRole("button", { name: "Annulla batch" }).click();
+      await text("Batch Chrome annullato");
+      assert.ok(await rows.locator('[data-state="cancelled"]').count() > 0);
+      await text("Tecno Garden: Nessun risultato");
+      const cancellationId = await page.evaluate(() => sessionStorage.getItem("ricambi.chrome.batch"));
+      const cancelled = await send(page, { type: "GET_BATCH_STATUS", batchId: cancellationId });
+      await page.waitForTimeout(1400);
+      assert.deepEqual((await send(page, { type: "GET_BATCH_STATUS", batchId: cancellationId })).batch, cancelled.batch);
+      assert.equal(context.pages().length, pagesBefore);
+      assert.deepEqual(batches, []);
+      assert.deepEqual(searches, []);
+      console.log("PASS cancel active background tasks with prior results retained and no server execution");
+
+      expireErrezeta = true;
+      const beforeExpiry = requests.errezeta.length;
+      await supplier("Kramp").uncheck();
+      await submit.click();
+      await text("Batch Chrome in corso");
+      await page.getByText("6 di 6 ricerche concluse").waitFor({ timeout: 35_000 });
+      assert.equal(await rows.locator('[data-state="completed"]').count(), 4);
+      assert.equal(await rows.locator('[data-state="intervention"]').count(), 2);
+      assert.deepEqual(requests.errezeta.slice(beforeExpiry), codes.slice(0, 2));
+      await rows.nth(1).locator("summary").click();
+      await text("Errezeta Garden: Accesso richiesto");
+      await rows.nth(1).getByText("Tecno Garden: Nessun risultato", { exact: true }).waitFor();
+      assert.equal(context.pages().length, pagesBefore);
+      console.log("PASS Errezeta login expires mid-batch, Tecno Garden finishes independently");
     } else {
-      await text("Versione " + COMPARISON_VERSION);
+      await text("Versione " + BATCH_VERSION);
       await text("Abilita Tecno Garden");
       assert.ok(await submit.isDisabled());
       await page.setViewportSize({ width: 390, height: 840 });
@@ -195,10 +329,19 @@ async function fixture(extension) {
       assert.ok(!await supplier("Granit").isChecked());
       assert.equal(await input.inputValue(), query);
       await text("Gestione accessi");
-      await page.goto(app + "/probe");
-      await page.waitForFunction(() => window.noGesture);
+      await probe(page);
+      assert.equal(await page.evaluate(() => window.probeActive), false);
+      assert.equal(await page.evaluate(() => window.noBatchGesture.ok), false);
       assert.equal(await page.evaluate(() => window.automatic.granted), false);
       assert.equal(await page.evaluate(() => window.noGesture.granted), false);
+      await page.locator("#missing").click();
+      await page.waitForFunction(() => window.missingResult);
+      assert.deepEqual(await page.evaluate(() => window.missingResult.map(t => t.state)), ["intervention", "intervention"]);
+      assert.equal(await page.evaluate(() => window.missingResult[0].reply.outcome.status), "permission_denied");
+      await page.locator("#missing").click();
+      await page.waitForFunction(() => window.rejected);
+      assert.equal(visits.length, 5);
+      console.log("PASS batch gesture, missing site permission and duplicate start rejection without opening a tab");
       await page.locator("#enable").click();
       await page.waitForFunction(() => window.enabled);
       assert.equal(await page.evaluate(() => window.enabled.granted), true);
@@ -207,7 +350,7 @@ async function fixture(extension) {
       assert.equal(await page.evaluate(() => window.manual.granted), true);
       const lookup = { type: "LOOKUP_GRANIT", requestId: "manual:granit", partNumber: query, foreground: true };
       const peer = await context.newPage();
-      await peer.goto(app + "/probe");
+      await probe(peer);
       const send = (target, message) => target.evaluate(message => window.send(message), message);
       assert.equal((await send(peer, lookup)).outcome.status, "busy");
       assert.equal((await send(page, { ...lookup, partNumber: "998" })).outcome.status, "busy");
@@ -219,7 +362,7 @@ async function fixture(extension) {
     }
     assert.deepEqual(errors, []);
   } catch (error) {
-    console.error({ errors, visits, body: await context.pages().at(-1)?.locator("body").innerText({ timeout: 1000 }).catch(() => "") });
+    console.error({ errors, requests, visits, body: await context.pages().at(-1)?.locator("body").innerText({ timeout: 1000 }).catch(() => "") });
     throw error;
   } finally {
     await context.close();
@@ -231,12 +374,18 @@ try {
   await cp(pilot, directory, { recursive: true });
   const path = join(directory, "manifest.json");
   const manifest = JSON.parse(await readFile(path, "utf8"));
-  manifest.permissions = ["scripting"];
+  manifest.permissions.push("scripting");
   manifest.optional_permissions = ["webRequest"];
   manifest.host_permissions = manifest.optional_host_permissions.filter(origin => !origin.includes("tecnogarden"));
   manifest.optional_host_permissions = manifest.optional_host_permissions.filter(origin => origin.includes("tecnogarden"));
   await writeFile(path, JSON.stringify(manifest));
   await fixture(true);
+  manifest.permissions.push(...manifest.optional_permissions);
+  manifest.host_permissions.push(...manifest.optional_host_permissions);
+  delete manifest.optional_permissions;
+  delete manifest.optional_host_permissions;
+  await writeFile(path, JSON.stringify(manifest));
+  await fixture("batch");
 } finally {
   await rm(directory, { recursive: true, force: true });
 }

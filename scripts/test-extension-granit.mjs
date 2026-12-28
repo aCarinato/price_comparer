@@ -447,7 +447,7 @@ try {
   await cp(pilot, fixtureExtension, { recursive: true });
   const manifestPath = join(fixtureExtension, "manifest.json");
   const manifest = JSON.parse(await readFile(manifestPath, "utf8"));
-  manifest.permissions = ["scripting"];
+  manifest.permissions.push("scripting");
   manifest.host_permissions = [supplier + "/*"];
   manifest.optional_permissions = (manifest.optional_permissions ?? []).filter(permission => permission !== "scripting");
   manifest.optional_host_permissions = (manifest.optional_host_permissions ?? []).filter(origin => origin !== supplier + "/*");

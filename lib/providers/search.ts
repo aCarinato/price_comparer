@@ -1,10 +1,11 @@
-import { authorizeComparison, ChromeRequestError, searchInChrome } from "../extension/client";
+import { batchSelection, type ChromeBatchView } from "../extension/batch-protocol";
+import { authorizeComparison, chromeBatch, ChromeRequestError, searchInChrome } from "../extension/client";
 import { isKrampPartNumber } from "../extension/kramp-protocol";
 import { isValidPartNumber, MAX_BATCH_CODES } from "../search-input";
 import type {
   AgentModel, BatchSearchJob, DisplaySupplierLookupResult, ResultSupplierId, SearchResponse,
 } from "../suppliers/types";
-import { atLeastVersion, COMPARISON_VERSION, METHODS, supportsMethod, supplierAvailability, type ExecutionMethod } from "./capabilities";
+import { atLeastVersion, BATCH_VERSION, COMPARISON_VERSION, METHODS, supportsMethod, supplierAvailability, type ExecutionMethod } from "./capabilities";
 import { failedLookup } from "./outcomes";
 
 interface SearchInput {
@@ -21,6 +22,12 @@ export function searchIssue({ method, suppliers, partNumbers, extensionVersion }
   if (partNumbers.length > 1 && !METHODS[method].batch) return "Per più codici seleziona Playwright o lascia un solo codice.";
   if (partNumbers.length > MAX_BATCH_CODES) return `Puoi cercare al massimo ${MAX_BATCH_CODES} codici per volta.`;
   if (!partNumbers.every(isValidPartNumber)) return "Inserisci codici validi di massimo 64 caratteri.";
+  if (method === "chrome_extension" && partNumbers.length > 1) {
+    if (suppliers.includes("granit")) return "Granit richiede il primo piano per un solo codice. Deselezionalo per il batch o scegli Playwright per gli altri fornitori.";
+    if (extensionVersion && !atLeastVersion(extensionVersion, BATCH_VERSION)) {
+      return `Per più codici aggiorna l’estensione alla versione ${BATCH_VERSION} o successiva.`;
+    }
+  }
   if (method === "chrome_extension" && !extensionVersion) return "Collega l’estensione Chrome per avviare la ricerca.";
   if (!suppliers.length) return "Seleziona almeno un fornitore disponibile.";
   if (new Set(suppliers).size !== suppliers.length ||
@@ -31,7 +38,7 @@ export function searchIssue({ method, suppliers, partNumbers, extensionVersion }
     if (suppliers.length > 1 && !atLeastVersion(extensionVersion, COMPARISON_VERSION)) {
       return `Per confrontare più fornitori aggiorna l’estensione alla versione ${COMPARISON_VERSION} o seleziona un solo fornitore.`;
     }
-    if (suppliers.includes("kramp") && !isKrampPartNumber(partNumbers[0])) return "Codice non valido per Kramp.";
+    if (suppliers.includes("kramp") && !partNumbers.every(isKrampPartNumber)) return "Codice non valido per Kramp.";
     for (const id of suppliers) {
       const unavailable = supplierAvailability(id, method, extensionVersion);
       if (unavailable) return unavailable;
@@ -98,11 +105,17 @@ const providers: Record<ExecutionMethod, (input: SearchInput, onProgress?: Progr
   chrome_extension: chromeSearch,
 };
 
-export async function executeSearch(input: SearchInput, onProgress?: Progress): Promise<SearchResponse | BatchSearchJob> {
+export async function executeSearch(input: SearchInput, onProgress?: Progress): Promise<SearchResponse | BatchSearchJob | ChromeBatchView> {
+  if (input.method === "chrome_extension") input = { ...input, partNumbers: [...new Set(input.partNumbers)] };
   const issue = searchIssue(input);
   if (issue) throw new Error(issue);
   if (input.partNumbers.length > 1) {
     const { method, partNumbers, suppliers } = input;
+    if (method === "chrome_extension") {
+      const selection = batchSelection(partNumbers, suppliers);
+      if (!selection || !input.extensionVersion) throw new Error("Selezione non valida per il batch Chrome.");
+      return chromeBatch({ type: "START_BATCH", ...selection }, input.extensionVersion);
+    }
     return batchRequest("POST", undefined, JSON.stringify({ method, partNumbers, suppliers }));
   }
   return providers[input.method](input, onProgress);

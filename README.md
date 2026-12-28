@@ -82,23 +82,27 @@ Lo stato **Accesso attivo** è considerato recente per dieci minuti. Dopo tale i
 npm run dev
 ```
 
-Aprire [http://localhost:3000](http://localhost:3000), scegliere uno o più fornitori e inserire uno o più codici, uno per riga. La ricerca multipla accetta fino a 10 codici distinti, usa soltanto gli adapter deterministici, elabora i codici in sequenza e interroga i fornitori selezionati in parallelo per ciascun codice. La UI mostra avanzamento, permette l'annullamento e conserva i risultati già completati in schede: una scheda per codice e un solo gruppo di offerte visibile alla volta. Le schede supportano mouse, tastiera e scorrimento orizzontale sugli schermi stretti. Il job è solo in memoria: un riavvio dell'app lo perde.
+Aprire [http://localhost:3000](http://localhost:3000), scegliere uno o più fornitori e inserire uno o più codici, uno per riga. La ricerca multipla con Playwright accetta fino a 10 codici distinti, usa soltanto gli adapter deterministici, elabora i codici in sequenza e interroga i fornitori selezionati in parallelo per ciascun codice. La UI mostra avanzamento, permette l'annullamento e conserva i risultati già completati in schede: una scheda per codice e un solo gruppo di offerte visibile alla volta. Le schede supportano mouse, tastiera e scorrimento orizzontale sugli schermi stretti. Il job è solo in memoria: un riavvio dell'app lo perde.
 
 Ogni offerta mostra anche l'immagine prodotto quando il fornitore la espone; in caso contrario viene usato un segnaposto. L'immagine è informativa e non partecipa al matching o alla classificazione. Gli script `dev` e `start` forzano il bind a `127.0.0.1`; non avviare manualmente il server con `-H 0.0.0.0`.
 
 ### Metodo di ricerca
 
-Scegliere il metodo e i fornitori, inserire il codice e premere **Cerca offerte**. Il modulo conserva il testo e le scelte passando da un metodo all’altro. I fornitori incompatibili risultano disabilitati. Con più codici il modulo richiede di selezionare esplicitamente **Playwright**.
+Scegliere il metodo e i fornitori, inserire il codice e premere **Cerca offerte**. Il modulo conserva il testo e le scelte passando da un metodo all’altro. I fornitori incompatibili risultano disabilitati. Per più codici scegliere **Playwright** o **Chrome Extension** con i fornitori compatibili.
 
 | Metodo | Fornitori | Codici | Sessione |
 |---|---|---|---|
 | Playwright | Tecno Garden, Errezeta Garden, Kramp | Da 1 a 10 | Gestione accessi |
-| Chrome Extension | Tecno Garden, Errezeta Garden, Kramp, Granit | 1 | Profilo Chrome, accesso verificato durante la ricerca |
+| Chrome Extension | Tecno Garden, Errezeta Garden, Kramp, Granit | Da 1 a 10, solo 1 con Granit | Profilo Chrome, accesso verificato durante la ricerca |
 | Agente AI | Tecno Garden, Errezeta Garden | 1 | Gestione accessi, con modello Terra o Astra |
 
 ### Estensione Chrome locale
 
-L’estensione è facoltativa. Il pilot 0.6.0 confronta i fornitori selezionati in sequenza. Con **Chrome Extension**, usare **Abilita** per ciascun sito che richiede il permesso. Si può deselezionare un sito per escluderlo dal confronto. **Sito abilitato** indica solo il permesso concesso. Accedere separatamente ai portali nel profilo Chrome dell’estensione. **Granit richiede una scheda in primo piano**. Lasciare in background le schede degli altri fornitori.
+L’estensione è facoltativa. Per un codice il pilot 0.7.0 confronta i fornitori selezionati in sequenza. Con **Chrome Extension**, usare **Abilita** per ciascun sito che richiede il permesso. Si può deselezionare un sito per escluderlo dal confronto. **Sito abilitato** indica solo il permesso concesso. Accedere separatamente ai portali nel profilo Chrome dell’estensione. **Granit richiede una scheda in primo piano**. Lasciare in background le schede degli altri fornitori.
+
+Per una ricerca multipla con Chrome, deselezionare Granit, inserire da 2 a 10 codici distinti e premere **Cerca N codici**. Ogni fornitore procede in autonomia, una ricerca per volta. Aprire la riga di un codice per consultare le offerte già disponibili. **Annulla batch** ferma le ricerche in corso e in attesa, conservando i risultati già ricevuti. Se una scheda di lavoro passa in primo piano, il fornitore si ferma. Verificare l'accesso e avviare una nuova ricerca per i soli codici mancanti.
+
+Il pilot usa i permessi `storage` e `alarms` per conservare l’ultimo batch nella sessione Chrome e riattivare la coda. Per ritrovare i risultati ricaricare la stessa scheda dell’app, mantenendo lo stesso indirizzo. Usare **Cancella risultati Chrome** prima di cambiare account. Chiudendo Chrome o ricaricando l’estensione si perde il batch. [Prove manuali e limiti della fase 7](docs/chrome-extension-progress.md#phase-7--progressive-batch-searches-2026-12-28)
 
 L'app Next.js e l'estensione hanno installazioni e build separate. Da una nuova copia del repository:
 
@@ -123,7 +127,7 @@ Installazione manuale in Chrome:
 2. Attivare **Modalità sviluppatore**.
 3. Fare clic su **Carica estensione non pacchettizzata** e scegliere la cartella `chrome-mv3-pilot` indicata sopra, non la cartella `extension/` e non `.output/chrome-mv3`.
 4. Verificare che Chrome mostri l'ID `iecaedgjnjaihdmjignbdnkkbkemnmkd`.
-5. In un terminale separato eseguire `npm run dev`, quindi aprire `http://127.0.0.1:3000` oppure `http://localhost:3000`. L'indicatore deve mostrare **Estensione connessa**, **Versione 0.6.0** e **Protocollo 1**.
+5. In un terminale separato eseguire `npm run dev`, quindi aprire `http://127.0.0.1:3000` oppure `http://localhost:3000`. L'indicatore deve mostrare **Estensione connessa**, **Versione 0.7.0** e **Protocollo 1**.
 
 L'ID è stabile grazie alla chiave pubblica di sviluppo in `lib/extension/config.json`. La build locale consente messaggi esterni soltanto da `http://localhost:3000` e `http://127.0.0.1:3000`, con porta verificata anche dal service worker. La build `npm run extension:build:production` esclude la connessione locale e i permessi fornitore.
 
@@ -154,7 +158,7 @@ Il manifest del pilot continua a dichiarare `webRequest` soltanto per Tecno Gard
 
 #### Confronto manuale Errezeta Garden per `35061504`
 
-1. Con il pilot `0.6.0`, accedere dal portale nel profilo Chrome dell'estensione. Cercare `35061504` sul sito e aprire i dettagli di ciascuna offerta. [Errezeta Garden](https://errezetagarden.com/)
+1. Con il pilot `0.7.0`, accedere dal portale nel profilo Chrome dell'estensione. Cercare `35061504` sul sito e aprire i dettagli di ciascuna offerta. [Errezeta Garden](https://errezetagarden.com/)
 2. Tornare all'app, lasciare solo `35061504` nel campo e selezionare **Chrome Extension** e solo **Errezeta Garden**. Premere **Abilita Errezeta Garden** se necessario e poi **Cerca offerte**. Lasciare la scheda di lavoro in background e verificare **Metodo: Chrome Extension** nel risultato.
 3. Eseguire la stessa ricerca con **Cerca offerte**, selezionando solo **Errezeta Garden** e **Playwright**. In **Gestione accessi**, verificare prima che la sessione Playwright sia valida e appartenga allo stesso account usato nel portale.
 4. Affiancare sito, Chrome e Playwright per codice articolo. Confrontare tutte le offerte e varianti, riferimenti, prezzo di listino, prezzo cliente, IVA, disponibilità e confezione. Annotare l'ora e gli eventuali scostamenti. Una quantità di confezione senza base prezzo dichiarata resta **base prezzo non verificata**.
@@ -163,7 +167,7 @@ Il riferimento storico del 29 ottobre 2026 è una sola offerta Playwright per `3
 
 #### Confronto manuale Kramp per `698369` e `35061504`
 
-1. Con il pilot `0.6.0`, accedere a Kramp dal portale nello stesso profilo Chrome dell'estensione. [Kramp Italia](https://www.kramp.com/shop-it/it)
+1. Con il pilot `0.7.0`, accedere a Kramp dal portale nello stesso profilo Chrome dell'estensione. [Kramp Italia](https://www.kramp.com/shop-it/it)
 2. Nell'app inserire `698369` e selezionare **Chrome Extension** e solo **Kramp**. Premere **Abilita Kramp** se necessario e poi **Cerca offerte**. Lasciare la scheda di lavoro in background. Verificare che **Metodo: Chrome Extension** compaia nel risultato.
 3. Eseguire `35061504` con lo stesso pulsante, poi ripetere `698369`. Controllare che il titolo e le schede corrispondano al codice della ricerca corrente. Per `35061504` confrontare il codice articolo e i riferimenti con tutti i suffissi. Le corrispondenze con riferimenti differenti devono restare **Corrispondenza da verificare**.
 4. Affiancare il portale e **Cerca offerte** con solo **Kramp**, **Playwright** e una sessione Playwright dello stesso account. Per ciascun codice articolo verificare **Lordo**, **Netto**, disponibilità, **Unità** e **Quantità per confezione**. Annotare l'ora e gli eventuali scostamenti. L'IVA e la base prezzo restano da verificare.
@@ -231,7 +235,7 @@ Ogni risultato API include inoltre una diagnostica strutturata e sicura composta
 
 ## Limiti intenzionali
 
-- Uso locale per una persona. Fino a 10 codici con Playwright. Granit è disponibile solo con Chrome Extension.
+- Uso locale per una persona. Fino a 10 codici con Playwright o Chrome Extension. Granit è disponibile solo con Chrome Extension per un singolo codice.
 - Nessun database, coda, worker separato, cloud, ordine o modifica del carrello.
 - Nessuna persistenza dei risultati.
 - Le immagini restano sui domini autorizzati dei fornitori e sono caricate direttamente dal browser, senza copiarle nel progetto; possono quindi non essere disponibili se il fornitore le rimuove o ne blocca il caricamento.
