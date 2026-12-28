@@ -1,10 +1,10 @@
 import { isLocalSameOrigin } from "@/lib/http-security";
+import { isValidPartNumber } from "@/lib/search-input";
 import { isSupplierLoginActive } from "@/lib/suppliers/login-manager";
 import { runSupplierSearch } from "@/lib/suppliers/search-runner";
 import type { AgentModel, LookupMethod, SearchResponse, SupplierId } from "@/lib/suppliers/types";
 
 const SUPPORTED_SUPPLIERS = new Set<SupplierId>(["tecnogarden", "errezeta", "kramp"]);
-const PART_NUMBER_PATTERN = /^[\p{L}\p{N}./_+\- ]{1,64}$/u;
 const SUPPORTED_METHODS = new Set<LookupMethod>(["deterministic", "agent"]);
 const SUPPORTED_AGENT_MODELS = new Set<AgentModel>(["gpt-6.1-terra", "gpt-6-astra"]);
 
@@ -54,7 +54,7 @@ export async function POST(request: Request): Promise<Response> {
   const suppliers = Array.isArray(candidate.suppliers) ? candidate.suppliers : [];
   const method = candidate.method ?? "deterministic";
   const agentModel = candidate.agentModel ?? "gpt-6.1-terra";
-  if (!PART_NUMBER_PATTERN.test(partNumber)) {
+  if (!isValidPartNumber(partNumber)) {
     return json(
       { error: "Inserisci un codice valido (massimo 64 caratteri; lettere, numeri e ./_+- consentiti)." },
       400,

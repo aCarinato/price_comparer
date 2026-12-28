@@ -17,6 +17,12 @@ interface ParseProductInput {
   title?: string;
   imageUrl?: string;
   retrievedAt: string;
+  commercial?: {
+    listPriceLabel?: string;
+    customerPriceLabel?: string;
+    availabilityText?: string;
+    vatLabel?: string;
+  };
 }
 
 function captureLabel(text: string, label: string, nextLabels: string[]): string | undefined {
@@ -48,18 +54,22 @@ export function parseTecnoGardenProduct(input: ParseProductInput): Offer | undef
   );
   const classification = classifyNature(`${nature} ${description}`);
   const manufacturerReferences = referencesLabel ? splitReferences(referencesLabel) : [];
-  const listPriceLabel = captureLine(text, [
+  // The Chrome connector collects each visible commercial field separately.
+  const commercial = input.commercial;
+  const listPriceLabel = commercial ? commercial.listPriceLabel : captureLine(text, [
     /(?:Prezzo\s+(?:di\s+)?listino)\s*:?\s*([^\n]+)/i,
   ]);
-  const customerPriceLabel = captureLine(text, [
+  const customerPriceLabel = commercial ? commercial.customerPriceLabel : captureLine(text, [
     /(?:Il\s+tuo\s+prezzo|Prezzo\s+cliente|Prezzo\s+netto|Prezzo\s+riservato)\s*:?\s*([^\n]+)/i,
   ]);
   const listPrice = listPriceLabel ? parseItalianMoney(listPriceLabel) : undefined;
   const customerPrice = customerPriceLabel ? parseItalianMoney(customerPriceLabel) : undefined;
-  const availability = captureLine(text, [
+  const availability = commercial ? commercial.availabilityText : captureLine(text, [
     /((?:Disponibilit[aà]|Disponibile|Non disponibile|Esaurito)[^\n]*)/i,
   ]);
-  const vatLabel = captureLine(text, [/(\+\s*IVA|IVA\s+(?:inclusa|compresa|esclusa))/i]) ?? "Non verificata";
+  const vatLabel = (commercial ? commercial.vatLabel : captureLine(text, [
+    /(\+\s*IVA|IVA\s+(?:inclusa|compresa|esclusa))/i,
+  ])) ?? "Non verificata";
   const packQuantity = extractVerifiedPackQuantity(description);
   const incompleteFields = [];
   if (!referencesLabel) incompleteFields.push("manufacturerReferences");

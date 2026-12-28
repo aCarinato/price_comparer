@@ -1,0 +1,117 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import {
+  isTecnoGardenPriceLabel,
+  tecnoGardenLookupReply,
+  tecnoGardenLookupRequest,
+  validateTecnoGardenLookupReply,
+  validateTecnoGardenLookupRequest,
+  type TecnoGardenProductSnapshot,
+} from "../lib/extension/tecnogarden-protocol";
+import { tecnoGardenSearchResponse } from "../lib/extension/tecnogarden-result";
+import { tecnoGardenProductUrl, tecnoGardenImageUrl } from "../lib/suppliers/tecnogarden-site";
+
+const requestId = "fixture-single-1";
+const fromApp = { url: "http://127.0.0.1:3000/", origin: "http://127.0.0.1:3000", frameId: 0 };
+const productUrl = "https://www.tecnogarden.com/catalogo-articoli/prodotti/fixture/pack";
+const fixture = {
+  productUrl,
+  title: "Confezione da 6 filtri",
+  supplierCode: "TK-01",
+  references: "00698369",
+  nature: "BRIGGS & STRATTON ADATTABILE",
+  listPriceLabel: "18,00 €",
+  customerPriceLabel: "€ 12,50 + IVA",
+  availabilityText: "Disponibilità limitata",
+  vatLabel: "+ IVA",
+} satisfies TecnoGardenProductSnapshot;
+
+test("the Chrome lookup accepts one reference from the authorized top-level app page", () => {
+  const request = tecnoGardenLookupRequest("00698369/1", requestId);
+  assert.deepEqual(validateTecnoGardenLookupRequest(request, fromApp), {
+    ok: true, requestId, partNumber: "00698369/1",
+  });
+  for (const sender of [
+    { ...fromApp, frameId: 4 },
+    { ...fromApp, origin: "null" },
+    { ...fromApp, url: "http://127.0.0.1:3001/" },
+  ]) {
+    assert.equal(validateTecnoGardenLookupRequest(request, sender).ok, false);
+  }
+  for (const invalid of [
+    { ...request, partNumber: ["123", "456"] },
+    { ...request, partNumber: "123\n456" },
+    { ...request, partNumber: "x".repeat(65) },
+    { ...request, protocolVersion: 999 },
+    { ...request, url: productUrl },
+  ]) assert.equal(validateTecnoGardenLookupRequest(invalid, fromApp).ok, false);
+});
+
+test("catalogue URLs are scoped and omit query and fragment data", () => {
+  assert.equal(tecnoGardenProductUrl(productUrl + "?example=opaque#detail"), productUrl);
+  assert.equal(tecnoGardenProductUrl(productUrl.replace("www.tecnogarden.com", "other.invalid")), undefined);
+  assert.equal(tecnoGardenProductUrl(productUrl + "/%2fprofile"), undefined);
+  assert.equal(tecnoGardenProductUrl("https://www.tecnogarden.com/carrello"), undefined);
+  assert.equal(tecnoGardenProductUrl("blob:" + productUrl), undefined);
+  assert.equal(tecnoGardenImageUrl("https://www.tecnogarden.com/ProductsResources/sample.png"), "https://www.tecnogarden.com/ProductsResources/sample.png");
+  assert.equal(tecnoGardenImageUrl(productUrl), undefined);
+});
+
+test("only correlated Tecno Garden replies with bounded, validated fields can be displayed", () => {
+  const outcome = { status: "collected", products: [fixture], candidateCount: 1, durationMs: 1200 } as const;
+  const reply = tecnoGardenLookupReply(requestId, "0.2.0", { ...outcome, products: [fixture] });
+  assert.deepEqual(validateTecnoGardenLookupReply(reply, requestId), outcome);
+  assert.equal(validateTecnoGardenLookupReply(reply, "previous-request"), undefined);
+  const withOffer = (offer: unknown) => ({ ...reply, outcome: { ...outcome, products: [offer] } });
+  assert.equal(validateTecnoGardenLookupReply(withOffer({ ...fixture, productUrl: "https://other.invalid/" }), requestId), undefined);
+  assert.equal(validateTecnoGardenLookupReply(withOffer({ ...fixture, imageUrl: "https://other.invalid/1.png" }), requestId), undefined);
+  assert.equal(validateTecnoGardenLookupReply(withOffer({ ...fixture, customerPriceLabel: "Quantità 6" }), requestId), undefined);
+  assert.equal(validateTecnoGardenLookupReply(withOffer({ ...fixture, references: "x".repeat(513) }), requestId), undefined);
+  assert.equal(validateTecnoGardenLookupReply(withOffer({ ...fixture, extraRawPage: "ignored" }), requestId), undefined);
+});
+
+test("tab release replies accept only a bounded reason and still accept the original reply shape", () => {
+  const released = { status: "tab_released", products: [], candidateCount: 0, durationMs: 3700 } as const;
+  const original = tecnoGardenLookupReply(requestId, "0.2.0", { ...released, products: [] });
+  assert.deepEqual(validateTecnoGardenLookupReply(original, requestId), released);
+  const reply = (reason: unknown, status = "tab_released") => ({
+    ...original, extensionVersion: "0.2.1", outcome: { ...released, status, tabReleaseReason: reason },
+  });
+  const validated = validateTecnoGardenLookupReply(reply("activated"), requestId);
+  assert.equal(validated?.tabReleaseReason, "activated");
+  const now = "2026-12-28T15:00:00.000Z";
+  assert.ok(validated);
+  const [result] = tecnoGardenSearchResponse("698369", validated, now, now).results;
+  assert.equal(result.status, "navigation_error");
+  assert.match(result.message ?? "", /primo piano/);
+  assert.equal(validateTecnoGardenLookupReply(reply(productUrl), requestId), undefined);
+  assert.equal(validateTecnoGardenLookupReply(reply("url_unavailable", "login_required"), requestId), undefined);
+});
+
+test("the shared parser preserves net price, references, packaging and stock", () => {
+  const now = "2026-12-28T15:00:00.000Z";
+  const [result] = tecnoGardenSearchResponse("00698369", {
+    status: "collected", products: [fixture], candidateCount: 1, durationMs: 1200,
+  }, now, now).results;
+  const [offer] = result.offers;
+  assert.equal(result.run?.method, "chrome_extension");
+  assert.equal(result.status, "success");
+  assert.deepEqual(offer.manufacturerReferences, ["00698369"]);
+  assert.equal(offer.customerPrice?.minorUnits, 1250);
+  assert.equal(offer.listPrice?.minorUnits, 1800);
+  assert.equal(offer.packQuantity, 6);
+  assert.equal(offer.priceBasis, "unknown");
+  assert.equal(offer.availabilityText, "Disponibilità limitata");
+
+  const withoutNet: TecnoGardenProductSnapshot = { ...fixture };
+  delete withoutNet.customerPriceLabel;
+  const [partial] = tecnoGardenSearchResponse("00698369", {
+    status: "collected", products: [withoutNet], candidateCount: 1, durationMs: 1200,
+  }, now, now).results;
+  assert.equal(partial.status, "partial");
+  assert.equal(partial.offers[0].customerPrice, undefined);
+  assert.equal(partial.offers[0].listPrice?.minorUnits, 1800);
+  assert.equal(isTecnoGardenPriceLabel("quantità 6"), false);
+  assert.equal(isTecnoGardenPriceLabel("1234,56 €"), false);
+  assert.equal(isTecnoGardenPriceLabel("1.234,56 EUR IVA inclusa"), true);
+});

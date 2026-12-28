@@ -4,7 +4,7 @@ Applicazione Next.js locale per cercare uno o più codici produttore su Tecno Ga
 
 ## Requisiti
 
-- Node.js 20.19+ oppure 22.13+ (il progetto può avviarsi con versioni leggermente precedenti, ma alcune dipendenze dichiarano questi minimi)
+- Node.js 20.19+ oppure 22.13+ (il progetto può avviarsi con versioni leggermente precedenti, ma alcune dipendenze dichiarano questi minimi); i comandi dell'estensione richiedono Node.js 22.12+
 - npm
 - accessi rivenditore validi per i portali che si desidera interrogare
 - una chiave API OpenAI con accesso al modello scelto, solo per la modalità agente sperimentale
@@ -86,6 +86,50 @@ Aprire [http://localhost:3000](http://localhost:3000), scegliere uno o più forn
 
 Ogni offerta mostra anche l'immagine prodotto quando il fornitore la espone; in caso contrario viene usato un segnaposto. L'immagine è informativa e non partecipa al matching o alla classificazione. Gli script `dev` e `start` forzano il bind a `127.0.0.1`; non avviare manualmente il server con `-H 0.0.0.0`.
 
+### Estensione Chrome locale — prova Tecno Garden
+
+L'estensione è facoltativa. L'indicatore mostra se Chrome la rileva e quale versione è in uso. Il pulsante di prova, visibile con `npm run dev`, cerca un singolo codice su Tecno Garden usando la sessione del profilo Chrome. Il normale pulsante **Cerca offerte** avvia il metodo scelto nel modulo.
+
+L'app Next.js e l'estensione hanno installazioni e build separate. Da una nuova copia del repository:
+
+```bash
+cd /Users/alessandrocarinato/Documents/Projects/price_comparer
+npm install
+npm --prefix extension ci
+npm run extension:check
+npm run extension:test
+npm run extension:build
+```
+
+`npm run build` compila soltanto Next.js. `npm run extension:build` compila soltanto l'estensione e verifica manifest, ID, origini, permessi e assenza di riferimenti Node.js/Playwright/OpenAI nel bundle. La cartella da caricare sul Mac è esattamente:
+
+```text
+/Users/alessandrocarinato/Documents/Projects/price_comparer/extension/.output/chrome-mv3-pilot
+```
+
+Installazione manuale in Chrome:
+
+1. Aprire `chrome://extensions/`.
+2. Attivare **Modalità sviluppatore**.
+3. Fare clic su **Carica estensione non pacchettizzata** e scegliere la cartella `chrome-mv3-pilot` indicata sopra, non la cartella `extension/` e non `.output/chrome-mv3`.
+4. Verificare che Chrome mostri l'ID `iecaedgjnjaihdmjignbdnkkbkemnmkd`.
+5. In un terminale separato eseguire `npm run dev`, quindi aprire `http://127.0.0.1:3000` oppure `http://localhost:3000`. L'indicatore deve mostrare **Estensione connessa**, **Versione 0.2.1** e **Protocollo 1**.
+
+L'ID è stabile grazie alla chiave pubblica di sviluppo in `lib/extension/config.json`. La build locale consente messaggi esterni soltanto da `http://localhost:3000` e `http://127.0.0.1:3000`, con porta verificata anche dal service worker. La build `npm run extension:build:production` esclude la connessione locale e i permessi fornitore.
+
+Dopo ogni nuova `npm run extension:build`, tornare a `chrome://extensions/`, premere **Ricarica** sulla scheda di Ricambi Chiari, poi ricaricare la pagina con `⌘R` oppure premere **Riprova** nell'indicatore. Per provare lo stato assente, disattivare l'estensione e ricaricare la pagina; per ripristinarla, riattivarla, premere **Ricarica** se Chrome lo richiede e poi **Riprova**. `npm run extension:dev` usa il browser/profilo di sviluppo gestito da WXT, che può non contenere le normali sessioni del profilo Chrome dell'operatore; per il pilot usare preferibilmente la build non pacchettizzata nel profilo scelto.
+
+Per confrontare il codice `698369`:
+
+1. Accedere manualmente a [Tecno Garden](https://www.tecnogarden.com/) nello stesso profilo Chrome in cui è caricata l'estensione. Tornare all'app e inserire solo `698369`.
+2. Premere **Cerca Tecno Garden in Chrome (test)**. Se richiesto, concedere il permesso per `www.tecnogarden.com`. L'estensione usa una scheda in background per la ricerca e i dettagli. Lasciarla in background fino al risultato.
+3. Annotare le offerte, i codici e i riferimenti, il prezzo cliente, l'IVA, la confezione o base prezzo, la disponibilità e il tempo. Usare **Apri prodotto** per controllare i campi dichiarati nel portale.
+4. Verificare che **Gestione accessi** abbia una sessione Playwright per Tecno Garden con lo stesso account. Selezionare solo **Tecno Garden** e **Adapter deterministico**, lasciare `698369` e premere **Cerca offerte**. Confrontare i campi per codice articolo, tenendo conto dell'orario di ciascuna ricerca.
+
+Il permesso opzionale `scripting` consente di leggere i dati visibili e usare i controlli di ricerca nella scheda dedicata. L'estensione usa `webRequest` per confermare la richiesta del filtro e l'eventuale blocco di accesso sulla stessa scheda. Entrambi sono richiesti insieme all'accesso al solo dominio Tecno Garden. Per provare il rifiuto, annullare la richiesta quando Chrome la mostra. I permessi sul sito si gestiscono da **Dettagli** dell'estensione in `chrome://extensions/`.
+
+La verifica Chromium con pagine sintetiche si esegue con `npm run extension:test:browser` dopo la build del pilot e l'installazione di Chromium per Playwright. Il test di reindirizzamento usa OpenSSL per generare un certificato temporaneo per il server locale.
+
 ### Adapter agente sperimentale
 
 La UI permette di scegliere tra:
@@ -116,6 +160,9 @@ npm run typecheck
 npm run lint
 npm test
 npm run build
+npm run extension:check
+npm run extension:test
+npm run extension:build
 ```
 
 I test coprono normalizzazione dei prezzi italiani, preservazione dei codici, natura del prodotto, tipo di corrispondenza, incertezza della base prezzo delle confezioni e classificazione prudente degli esiti di ricerca. Non simulano il sito remoto.

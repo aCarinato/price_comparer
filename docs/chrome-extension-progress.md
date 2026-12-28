@@ -76,3 +76,155 @@ Implementation, offline tests and live observations in this table describe the e
 4. **Phases 9–11:** Compare equivalent runs on correctness, time to first useful result and total time. Verify the Windows pilot and make the execution architecture decision from observed evidence.
 
 Phase 0 ends with this baseline. The next manual check is to review this file, including the clean-checkout type generation requirement and the two parser probes. The first Chrome connection check belongs to Phase 1.
+
+## Phase 1 — Extension foundation, 2026-12-28
+
+**Status — complete.** The operator confirmed the install, versioned connection and disable/re-enable checks in their normal Chrome profile. Phase 1 stops at the versioned connection boundary. No supplier connector, supplier permission, tab workflow, search operation, queue, provider refactor or live supplier access was added.
+
+### Scope completed
+
+- Added an isolated npm package under [`extension/`](../extension/) with its own lockfile and TypeScript configuration. It pins WXT 0.21.5, Vite 8.4.6 and TypeScript 5.9.3. The root lockfile and root runtime dependencies are unchanged.
+- Added one Manifest V3 background service worker and no content scripts, popup, supplier host permissions or general extension permissions. The pilot bundle is 3.99 kB across `manifest.json` and `background.js`.
+- Added the browser-safe shared configuration and protocol under [`lib/extension/`](../lib/extension/). Phase 1 exposes only `PING`; messages include protocol version and a bounded request ID, are capped at 512 serialized bytes and reject extra fields, unknown operations, malformed values and incompatible protocol versions.
+- Restricted the pilot manifest to `http://localhost:3000/*` and `http://127.0.0.1:3000/*`. The worker independently requires `sender.url` to resolve to one of those exact origins and rejects a conflicting `sender.origin`. Wrong scheme, hostname or port is rejected by tests. The production-mode manifest contains no `externally_connectable` origins.
+- Added a 1.5-second bounded web-app handshake using the fixed extension ID. The response is correlated to the request and reports `browser.runtime.getManifest().version`; malformed, replayed or incompatible responses are not treated as connected.
+- Added a small Italian indicator without changing the existing search form or APIs. It reports **Estensione connessa** with version/protocol, **Versione non compatibile**, or **Estensione non disponibile** with a retry action. The unavailable state explicitly leaves Playwright and Agente AI available.
+- Added root commands for extension development, build, type-check and focused tests. Root TypeScript excludes the independent extension project; root ESLint continues to check extension source while ignoring only generated `.wxt` and `.output` files. Both generated directories and extension-local `node_modules` are ignored by Git.
+- Added a build verifier that derives the Chrome ID from the committed public key, checks the exact manifest surface and scans emitted JavaScript for Node.js, Playwright and OpenAI references. The public key is safe to commit; no private key exists in the repository.
+
+### Stable ID and build outputs
+
+| Item | Verified value |
+|---|---|
+| Pilot extension ID | `iecaedgjnjaihdmjignbdnkkbkemnmkd` |
+| Extension/protocol version | `0.1.0` / `1` |
+| Pilot unpacked folder | `/Users/alessandrocarinato/Documents/Projects/price_comparer/extension/.output/chrome-mv3-pilot` |
+| Pilot external origins | `http://localhost:3000/*`, `http://127.0.0.1:3000/*` |
+| Pilot permissions | none; no host permissions |
+| Production output | `extension/.output/chrome-mv3`; no external web origins |
+| Configuration source | [`lib/extension/config.json`](../lib/extension/config.json) |
+
+WXT/Vite reserves `local` as a mode name because of `.env.local`; the named WXT mode is therefore `pilot`. WXT appends that mode to the output directory. This is why the manually loaded folder is `chrome-mv3-pilot`, not `chrome-mv3`.
+
+### Commands and observed outcomes
+
+Environment remained macOS 26.7.3 x64, Node 22.12.0 and npm 11.6.2. No live regression, login helper, supplier search or AI request was run. During rendered UI checks, `/api/auth-sessions` was intercepted with an empty synthetic response so the existing automatic session verifier could not open supplier pages.
+
+| Command/check | Observed outcome |
+|---|---|
+| `npm install --prefix extension` | Pass; generated the independent v3 lockfile and WXT types. 127 packages were initially added. |
+| `npm --prefix extension ci` | Pass from the committed extension lockfile; 128 packages installed and WXT types regenerated. |
+| `npm run extension:check` | Pass; WXT type preparation and strict extension-local `tsc --noEmit`. |
+| `npm run extension:test` | Pass; 8/8 focused connection/protocol tests. |
+| `npm run extension:build` | Pass; independent WXT pilot build and verifier. Output 3.99 kB, stable ID correct, exact two origins, no permissions/host permissions, no forbidden bundle references. No Next.js server was running. |
+| `npm run extension:build:production` | Pass; independent 3.69 kB build with the same ID and no `externally_connectable` entry, permissions or host permissions. |
+| `npm run lint` | Pass after the extension changes. |
+| `npm run typecheck` | Pass after the extension changes. |
+| `npm test` | Pass; 30/30 across 13 files, including all 22 pre-existing tests. |
+| `NEXT_TELEMETRY_DISABLED=1 npm run build` with `OPENAI_API_KEY` removed from the process environment | Pass; static home page and the same three dynamic API routes. Next.js loaded the ignored local environment file as usual, but no API or supplier operation ran during build. |
+| `npm run start` | Pass after the sandbox granted loopback binding; Next.js 16.4.3 became ready at `127.0.0.1:3000`. |
+| Headless no-extension UI check | Pass on both loopback hostnames. The unavailable text and existing search heading rendered, no external request occurred, and the synthetic session route prevented supplier checks. |
+| Unpacked MV3 handshake in a disposable Playwright Chromium profile | Pass. The worker URL was `chrome-extension://iecaedgjnjaihdmjignbdnkkbkemnmkd/background.js`; the UI showed `Estensione connessa`, `Versione 0.1.0`, `Protocollo 1`; no external request occurred. The temporary profile was removed. |
+| `npm audit --prefix extension --omit=dev --json` | Pass; 0 production vulnerabilities. |
+| `npm audit --prefix extension --json` | Exit 1; four high findings in the WXT development dependency path `wxt` → `linkedom` → `htmlparser2` → `domutils`, with no npm fix available. The affected parser is build tooling, is not present in the emitted service-worker bundle and processed no remote or supplier HTML in this phase. Track upstream rather than forcing an unverified override. |
+
+The first WXT build attempt used the reserved mode name `local` and stopped before bundling. Renaming the mode to `pilot` resolved it. The first server/browser launches were blocked by the managed macOS sandbox (`EPERM` loopback bind and Chromium Mach rendezvous); both checks passed when rerun with the narrowly requested execution approval. These were environment constraints, not application failures.
+
+### Existing behaviour and deferred issues
+
+The Next.js build remains independent of `extension/node_modules`; the extension build does not start or import Next.js. The extension graph imports only the small shared browser-safe protocol/config modules. Existing Playwright and AI code, API routes, session management, search controls, supplier types and parsers were not modified. Their offline tests and build pass; live supplier and AI behaviour was deliberately not exercised.
+
+The Phase 0 Kramp findings remain open and unchanged. The `182004340/1` versus `182004340/10` heading-boundary case belongs with the Kramp connector in Phase 5, and price selectors in the supplier phases must continue to isolate verified price labels because `parseItalianMoney("quantità 6")` yields 600 cents. Phase 1 adds no matching or monetary parsing behaviour and makes no claim that either issue is fixed.
+
+### Manual Chrome verification
+
+The operator reported that Chrome loaded the unpacked extension with the expected ID and that both permitted loopback URLs displayed **Estensione connessa** and **Versione 0.1.0**. Disabling the extension and refreshing showed **Estensione non disponibile** with the search form still visible. Re-enabling and refreshing restored the connection.
+
+Windows Chrome validation remains Phase 10. Supplier permissions and authenticated supplier behaviour remain Phases 2–5.
+
+### Next.js security follow-up, 2026-12-28
+
+The operator saw a Next.js DevTools Security Insight for `16.4.3`. With their approval, `next` and the matching `eslint-config-next` were pinned to `16.5.3`. The refreshed root lockfile also resolved `sharp`'s transitive `semver` to `7.8.6`. The production dependency audit (`npm audit --omit=dev`) went from two findings to zero. [Next.js December security release](https://nextjs.org/blog/december-2026-security-release)
+
+- `next typegen`, `npm run typecheck`, `npm run lint` and all 30 offline tests passed.
+- The production build and `npm run start` passed from a separate copy with no extension package, environment files or supplier sessions. In disposable Chromium profiles, both permitted origins showed the unavailable state without the extension and the connected state with extension version `0.1.0` and protocol `1`. The normal search form and Terra/Astra controls rendered, the session endpoint reported all three suppliers unconfigured, and the browser made zero external requests.
+- The isolated extension type check and both pilot and production builds passed. The pilot manifest verifier confirmed the existing ID, origin list and empty permission lists.
+- On the Mac with Node `22.12.0`, `npm install` succeeded with npm `11.6.2`, and `npm ci --offline` succeeded with npm `10.9.0`. The npm `11.6.2` offline clean-install check rejected an optional `@emnapi/runtime` peer with both the original and updated lockfiles. The existing `eslint-visitor-keys` engine warning also appeared on this Node version.
+
+### Current supplier matrix
+
+| Supplier | Implemented | Offline tests | Live authenticated | Repeated reliability | Windows | Limitations |
+|---|---|---|---|---|---|---|
+| Tecno Garden | Existing Playwright + experimental agent; common extension connection only | Existing parser/evidence plus Phase 1 protocol pass | Historical baseline only; no Phase 1 supplier access | No Phase 1 run | Pending | Extension supplier connector starts in Phase 2; async freshness and price/pack evidence remain. |
+| Granit Parts | Existing diagnostic helper; common extension connection only | Phase 1 protocol pass; no connector fixture | Historical Playwright challenge only; no Phase 1 supplier access | Pending | Pending | Feasibility and restriction handling belong to Phase 3. |
+| Errezeta Garden | Existing Playwright + experimental agent; common extension connection only | Existing parser/evidence plus Phase 1 protocol pass | Historical baseline only; no Phase 1 supplier access | No Phase 1 run | Pending | Extension connector and authenticated/public-price checks belong to Phase 4. |
+| Kramp | Existing Playwright; common extension connection only | Existing parser plus Phase 1 protocol pass; two Phase 0 probes remain open | Historical baseline only; no Phase 1 supplier access | No Phase 1 run | Pending | Connector, suffix boundary and verified price-label handling belong to Phase 5. |
+
+Phase 1 ends here. Phase 2 may begin only on a later explicit request; the next technical target would be one bounded Tecno Garden search, not a provider refactor or batch implementation.
+
+## Phase 2 — Tecno Garden single search, 2026-12-28
+
+**Status — pilot `0.2.1` verified with offline fixtures and a matching authenticated Chrome and Playwright lookup for `698369`.**
+
+### Implementation and scope
+
+- The development UI offers **Cerca Tecno Garden in Chrome (test)** for one valid reference. Its results use the existing offer cards with **Metodo: Estensione Chrome**. The regular Playwright and AI submit flow still uses its existing server routes.
+- The pilot extension is version `0.2.1` with protocol `1` and the existing unpacked ID. The one lookup command accepts only a reference from a top-level page at one of the two allowed loopback origins. The request ID identifies the single run and correlates its bounded reply.
+- A click requests optional `scripting`, `webRequest` and access to `https://www.tecnogarden.com/*`. The connector opens one inactive tab in the current Chrome profile, checks for visible login or restriction indicators, and uses the portal's existing search form. A passive, tab-scoped listener confirms the filter POST for the current reference before accepting changed catalogue results. Product details are opened sequentially in the same tab, up to 30 candidates within a 60-second run after permission is granted.
+- Extraction is scoped to the product block. The connector returns bounded labels and validated same-origin product and image paths, with URL query strings and fragments stripped. The shared Tecno Garden parser interprets references, nature, VAT and package semantics. A missing visible net-price field yields an unknown customer price, and a stock-reveal prompt is kept out of the stock value. Chrome closes the working tab on completion when it can confirm ownership. Selecting the tab or a redirect outside the workflow ends automation and releases the tab.
+- The pilot observer uses `webRequest` for the current tab and request only. It retains whether the filter equals the reference and the request's outcome. It sends product labels to the local UI without transferring session data. The production extension build omits the supplier permissions and local messaging entry point. [Chrome optional permissions](https://developer.chrome.com/docs/extensions/reference/api/permissions) · [Chrome webRequest](https://developer.chrome.com/docs/extensions/reference/api/webRequest)
+
+### Offline verification
+
+| Check | Result |
+|---|---|
+| `npm run lint`, `npm run typecheck`, `npm test` | Pass. 34 tests, including the 30 baseline tests and four new protocol, URL and parser cases. |
+| `npm run extension:check`, `npm run extension:build`, `npm run extension:build:production` | Pass. The manifest verifier checked the stable ID, both loopback patterns, and the pilot's exact optional permission set. |
+| `npm run extension:test:browser` | Eight cases passed in DNS-disabled, intercepted Chromium. They cover rejection without a gesture before and after permissions are granted, the dedicated-tab catalogue and details, retained list price with a missing net value, stock reveal, a confirmed empty search, stale results, login required, an access block and release on a redirect. The authorized lookup fixtures use a temporary copy with pregranted permissions. |
+| Next.js 16.5.3 production build and local UI checks | Pass in a separate copy with no extension package, environment files or supplier sessions. The production view excludes the test trigger. The development view keeps the regular button usable with Chrome absent, disables the Chrome trigger for multiple codes and renders a single synthetic Chrome result through the shared offer UI. |
+
+The browser fixture exposed a stock-label issue where `Verifica disponibilità` could appear as the value. The accented prompt is now recognized as an action, and the fixture checks the resulting value. A real click in a fresh Chromium fixture reached Chrome's native permission request. Accepting, refusing and revoking the permission in the intended desktop profile remains a manual check.
+
+### Follow-up on the first operator run
+
+The operator tried `698369` in `0.2.0`. The app reported `Scheda Chrome non più controllata (0)` after 3.7 seconds, and the extra tab still showed `https://www.tecnogarden.com/`. Offline Chromium reproduced the same error when the form submitted a top-level POST before redirecting to the catalogue. The exact trigger in the operator’s Chrome session remains unverified.
+
+Pilot `0.2.1` handles the form POST and the asynchronous request. A top-level POST to the exact filter endpoint must carry the submitted code and complete with a fresh GET response at the known catalogue route. Both `/catalogo-articoli` and `/catalogo-articoli/` are accepted. Tab activation, an unexpected destination, and a missing tab URL have distinct messages. The extension sends a fixed code for each reason. [Chrome Tabs API](https://developer.chrome.com/docs/extensions/reference/api/tabs) · [Chrome webRequest API](https://developer.chrome.com/docs/extensions/reference/api/webRequest)
+
+| Follow-up check | Result |
+|---|---|
+| `npm run lint`, `npm run typecheck`, `npm test` | Pass. The 35 tests cover validation of the new fixed diagnostic reason and compatibility with `0.2.0` replies. |
+| `npm run extension:check`, `npm run extension:build`, `npm run extension:build:production` | Pass. The unpacked ID and permitted origins and hosts were verified on the generated manifests. |
+| `npm run extension:test:browser` | Pass. Eleven isolated Chromium cases confirm the form redirect reaches product results, a mismatched form POST releases the tab, and selecting the working tab stops the lookup. The catalogue redirect is served over loopback HTTPS using a temporary OpenSSL certificate. Public DNS is disabled in the fixture browser. |
+| Next.js `npm run build` and production home | Pass in a separate copy with no extension or supplier sessions. The home page returned HTTP 200 and rendered the regular search button. |
+
+The operator retried `698369` with `0.2.1`. The Chrome lookup reported **Accesso richiesto** after 1.2 seconds with `Sessione scaduta (0)` and no collected offers. **Apri Tecno Garden** opened the supplier site in the same Chrome profile and confirmed that it asked the operator to sign in. The Playwright session in **Gestione accessi** is stored separately.
+
+After the report, all 13 extension tests and all 11 offline Chromium fixtures passed again. The signed-out fixture returned `login_required`.
+
+### Manual comparison for `698369`
+
+After signing in to Tecno Garden in that Chrome profile, the operator completed `698369` on 28 December 2026. The app showed **Metodo: Estensione Chrome**, **Ricerca completata**, and **3 offerte trovate** in 8.7 seconds. The screenshot shows SKU `310300` with manufacturer reference `698369`, list and customer prices, and availability **Disponibile**. VAT and package or price basis were marked **Non verificata** on that card.
+
+The operator then ran **Cerca offerte** for `698369` with Tecno Garden only and **Adapter deterministico**. The operator confirmed that the same three offers matched by SKU across the Chrome and Playwright runs, including displayed prices, references, VAT, package basis and availability.
+
+#### Steps to repeat the comparison
+
+1. Run `npm run extension:build` from the repository. Open `chrome://extensions/` and reload Ricambi Chiari. If it was removed, use **Load unpacked** and select `/Users/alessandrocarinato/Documents/Projects/price_comparer/extension/.output/chrome-mv3-pilot`. The expected ID is `iecaedgjnjaihdmjignbdnkkbkemnmkd`.
+2. Log in to Tecno Garden manually in the same Chrome profile. With `npm run dev` active, open `http://127.0.0.1:3000` or `http://localhost:3000` and refresh. Check for **Estensione connessa** and **Versione 0.2.1**.
+3. Enter only `698369`, click **Cerca Tecno Garden in Chrome (test)**, and grant the Tecno Garden permission if Chrome prompts. Leave the working tab in the background. Record the displayed fields and elapsed time. Check the net amount, reference, package and stock against **Apri prodotto** on the supplier site.
+4. In **Gestione accessi**, confirm the separate Playwright session for the same Tecno Garden account. Select **Tecno Garden** only and **Adapter deterministico**, then click **Cerca offerte** with the same code. Compare count, returned SKU, supporting references, net and list prices, VAT, package quantity and basis, and availability. Record run order and the time of each observation.
+5. Also exercise the permission refusal and site-access revocation paths on the unpacked extension. A refusal should stop the lookup before a working tab is opened. Use **Dettagli** in `chrome://extensions/` to manage the granted site access.
+
+### Limitations and supplier matrix
+
+The side-by-side comparison covers one reference. Direct supplier-page verification of VAT and package basis for SKU `310300` is still open. The worker keeps one run in memory. An extension reload or browser shutdown requires a fresh click after closing any leftover working tab. A price label outside the supported Italian display format stays unknown. The documented Kramp suffix and monetary-parser findings remain for their supplier phases.
+
+| Supplier | Implemented | Offline tests | Live authenticated | Repeated reliability | Windows | Limitations |
+|---|---|---|---|---|---|---|
+| Tecno Garden | Playwright, experimental agent, and single Chrome lookup | Existing parser and protocol tests plus controlled Chrome lookup fixtures passed | Chrome returned three offers for `698369` in 8.7 s. The operator confirmed that all three matched Playwright. | Pending | Pending | Supplier-page VAT and package basis check and desktop permission refusal and revocation. |
+| Granit Parts | Existing diagnostic helper | Connector fixtures pending | Historical Playwright challenge | Pending | Pending | Feasibility belongs to Phase 3. |
+| Errezeta Garden | Existing Playwright and experimental agent | Existing parser and evidence tests | Historical Playwright baseline | Pending | Pending | Chrome connector belongs to Phase 4. |
+| Kramp | Existing Playwright | Existing parser and outcome tests | Historical Playwright baseline | Pending | Pending | Chrome connector and suffix boundary belong to Phase 5. |
+
+Phase 2 ends with the verified Tecno Garden single-search workflow.

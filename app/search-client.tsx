@@ -1,9 +1,12 @@
 "use client";
 
 import Image from "next/image";
-import { FormEvent, useCallback, useEffect, useState } from "react";
-import { MAX_BATCH_CODES, parsePartNumberLines } from "@/lib/search-input";
+import { FormEvent, useCallback, useEffect, useRef, useState } from "react";
+import { searchTecnoGardenInChrome, supportsTecnoGardenLookup, type ExtensionConnectionResult } from "@/lib/extension/client";
+import { isValidPartNumber, MAX_BATCH_CODES, parsePartNumberLines } from "@/lib/search-input";
+import { TECNO_GARDEN_BASE_URL } from "@/lib/suppliers/tecnogarden-site";
 import type { AgentModel, BatchSearchJob, LookupDiagnosticCode, LookupMethod, LookupPhaseName, MatchKind, Offer, SearchResponse, SupplierId, SupplierLookupResult } from "@/lib/suppliers/types";
+import ExtensionConnectionIndicator from "./extension-connection-indicator";
 import styles from "./page.module.css";
 
 const STATUS_LABELS: Record<SupplierLookupResult["status"], string> = {
@@ -44,6 +47,9 @@ const DIAGNOSTIC_LABELS: Record<LookupDiagnosticCode, string> = {
   product_extraction_partial: "Estrazione prodotti parziale",
   product_extraction_failed: "Estrazione prodotti non riuscita",
   browser_unavailable: "Browser locale non disponibile",
+  extension_permission_denied: "Permesso Chrome non concesso",
+  extension_tab_closed: "Scheda Chrome chiusa",
+  extension_tab_released: "Scheda Chrome non più controllata",
   navigation_failed: "Navigazione non completata",
   lookup_timeout: "Limite di tempo raggiunto",
 };
@@ -138,15 +144,19 @@ function OfferCard({ offer }: { offer: Offer }) {
 }
 
 function SupplierResultBlock({ supplierResult }: { supplierResult: SupplierLookupResult }) {
+  const chromeLookup = supplierResult.run?.method === "chrome_extension";
   return (
     <div>
       <div className={`${styles.supplierStatus} ${styles[supplierResult.status]}`}>
         <strong>{supplierResult.supplierName}: {STATUS_LABELS[supplierResult.status]}</strong>
         {supplierResult.message && <span>{supplierResult.message}</span>}
+        {chromeLookup && (supplierResult.status === "login_required" || supplierResult.status === "access_blocked") && (
+          <a href={TECNO_GARDEN_BASE_URL} target="_blank" rel="noreferrer">Apri Tecno Garden</a>
+        )}
       </div>
       {supplierResult.run && (
         <div className={styles.runMetadata}>
-          <span>Metodo: {supplierResult.run.method === "agent" ? "Agente AI" : "Deterministico"}</span>
+          <span>Metodo: {chromeLookup ? "Estensione Chrome" : supplierResult.run.method === "agent" ? "Agente AI" : "Deterministico"}</span>
           {supplierResult.run.model && <span>Modello: {supplierResult.run.model}</span>}
           <span>Tempo: {(supplierResult.run.durationMs / 1000).toFixed(1)} s</span>
           {supplierResult.run.method === "agent" && <span>Chiamate API: {supplierResult.run.apiCalls ?? 0}</span>}
@@ -274,6 +284,9 @@ export default function SearchClient() {
   const [loginStates, setLoginStates] = useState<SupplierLoginState[]>([]);
   const [loginError, setLoginError] = useState<string>();
   const [loginRequest, setLoginRequest] = useState<SupplierId>();
+  const [chromeConnection, setChromeConnection] = useState<ExtensionConnectionResult>();
+  const [chromeLoading, setChromeLoading] = useState(false);
+  const chromeLookupInProgress = useRef(false);
 
   const refreshLoginStates = useCallback(async () => {
     try {
@@ -392,6 +405,7 @@ export default function SearchClient() {
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (loading || chromeLookupInProgress.current) return;
     const partNumbers = parsePartNumberLines(partNumber);
     setError(undefined);
     setResponse(undefined);
@@ -455,8 +469,31 @@ export default function SearchClient() {
   const loginActive = loginStates.some(
     (item) => LOGIN_ACTIVE_STATUSES.has(item.status) || item.validity === "checking",
   );
+  const chromeCode = partNumbers.length === 1 && isValidPartNumber(partNumbers[0]) ? partNumbers[0] : undefined;
+  const chromeReady = chromeConnection?.status === "connected" && supportsTecnoGardenLookup(chromeConnection.extensionVersion);
+
+  async function handleChromeLookup() {
+    if (!chromeCode || !chromeReady || loading || loginActive || loginRequest || chromeLookupInProgress.current) return;
+    chromeLookupInProgress.current = true;
+    setChromeLoading(true);
+    setLoading(true);
+    setError(undefined);
+    setResponse(undefined);
+    setBatchJob(undefined);
+    try {
+      setResponse(await searchTecnoGardenInChrome(chromeCode));
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Impossibile completare la ricerca in Chrome.");
+    } finally {
+      chromeLookupInProgress.current = false;
+      setChromeLoading(false);
+      setLoading(false);
+    }
+  }
+
   return (
     <>
+      <ExtensionConnectionIndicator onResult={process.env.NODE_ENV === "development" ? setChromeConnection : undefined} />
       <section className={styles.accessPanel} aria-labelledby="access-title">
         <div className={styles.panelHeader}>
           <div><p className={styles.eyebrow}>Sessioni fornitori</p><h2 id="access-title">Gestione accessi</h2></div>
@@ -574,6 +611,20 @@ export default function SearchClient() {
             </button>
           </div>
           <p className={styles.inputHint}>Un codice per riga, massimo {MAX_BATCH_CODES}. I duplicati identici vengono cercati una sola volta.</p>
+          {process.env.NODE_ENV === "development" && (
+            <div className={styles.chromeTest}>
+              <button
+                type="button"
+                onClick={() => void handleChromeLookup()}
+                disabled={!chromeCode || !chromeReady || loading || loginActive || Boolean(loginRequest)}
+              >
+                Cerca Tecno Garden in Chrome (test)
+              </button>
+              <span>{chromeReady
+                ? "Un solo codice, con la sessione del tuo profilo Chrome."
+                : "Per il test serve l’estensione Chrome 0.2.0 o successiva."}</span>
+            </div>
+          )}
           <fieldset>
             <legend>Fornitori</legend>
             <div className={styles.supplierGrid}>
@@ -620,7 +671,9 @@ export default function SearchClient() {
         </form>
       </section>
 
-      {loading && !batchJob && <div className={styles.notice} role="status"><span className={styles.spinner} aria-hidden="true" />{method === "agent" ? "La ricerca agente può richiedere fino a 120 secondi e usa l'API OpenAI." : "La ricerca può richiedere fino a 60 secondi."} Non chiudere la pagina.</div>}
+      {loading && !batchJob && <div className={styles.notice} role="status"><span className={styles.spinner} aria-hidden="true" />{chromeLoading
+        ? "Ricerca Tecno Garden in Chrome. Conferma il permesso in Chrome se richiesto."
+        : method === "agent" ? "La ricerca agente può richiedere fino a 120 secondi e usa l'API OpenAI." : "La ricerca può richiedere fino a 60 secondi."} Non chiudere la pagina.</div>}
       {batchJob && (
         <div className={styles.batchProgress} role="status">
           <div>

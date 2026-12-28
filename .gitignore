@@ -2,6 +2,9 @@
 
 # dependencies
 /node_modules
+/extension/node_modules/
+/extension/.wxt/
+/extension/.output/
 /.pnp
 .pnp.*
 .yarn/*

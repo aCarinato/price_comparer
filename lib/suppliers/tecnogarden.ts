@@ -14,6 +14,15 @@ import {
   type SearchEvidence,
 } from "./search-evidence";
 import { parseTecnoGardenProduct } from "./tecnogarden-parser";
+import {
+  TECNO_GARDEN_BASE_URL,
+  TECNO_GARDEN_CATALOGUE_PATH,
+  TECNO_GARDEN_FILTER_PATH,
+  TECNO_GARDEN_GRID_SELECTOR,
+  TECNO_GARDEN_MAX_PRODUCTS,
+  TECNO_GARDEN_PRODUCT_PATH,
+  TECNO_GARDEN_SEARCH_SELECTOR,
+} from "./tecnogarden-site";
 import type {
   LookupDiagnostic,
   LookupDiagnosticCode,
@@ -26,14 +35,9 @@ import type {
   SupplierResultStatus,
 } from "./types";
 
-export const TECNO_GARDEN_BASE_URL = "https://www.tecnogarden.com";
+export { TECNO_GARDEN_BASE_URL, TECNO_GARDEN_PRODUCT_PATH } from "./tecnogarden-site";
 export const TECNO_GARDEN_AUTH_STATE_PATH = path.join(process.cwd(), ".auth", "tecnogarden.json");
 export const TECNO_GARDEN_DEFAULT_TIMEOUT_MS = 60_000;
-export const TECNO_GARDEN_PRODUCT_PATH = "/catalogo-articoli/prodotti/";
-const SEARCH_INPUT_SELECTOR = [
-  'input[placeholder="Cerca prodotto"]',
-  'input[placeholder*="Clicca qui per cercare un articolo" i]',
-].join(", ");
 
 export class TecnoGardenLookupFailure extends Error {
   constructor(
@@ -125,7 +129,7 @@ function safeTecnoGardenImageUrl(value: string | null): string | undefined {
 }
 
 async function submitSearch(page: Page, query: string): Promise<SearchEvidence> {
-  const input = page.locator(SEARCH_INPUT_SELECTOR).filter({ visible: true }).first();
+  const input = page.locator(TECNO_GARDEN_SEARCH_SELECTOR).filter({ visible: true }).first();
   if (!(await input.isVisible().catch(() => false))) {
     throw new TecnoGardenLookupFailure(
       "extraction_error",
@@ -147,12 +151,12 @@ async function submitSearch(page: Page, query: string): Promise<SearchEvidence> 
   const [filterResponse] = await Promise.all([
     page.waitForResponse(
       (response) =>
-        response.url() === `${TECNO_GARDEN_BASE_URL}/Async/Filter/ExecuteFilter` &&
+        response.url() === `${TECNO_GARDEN_BASE_URL}${TECNO_GARDEN_FILTER_PATH}` &&
         response.request().method() === "POST",
       { timeout: 15_000 },
     ),
     page.waitForURL(
-      (url) => url.origin === TECNO_GARDEN_BASE_URL && url.pathname === "/catalogo-articoli",
+      (url) => url.origin === TECNO_GARDEN_BASE_URL && url.pathname === TECNO_GARDEN_CATALOGUE_PATH,
       { timeout: 15_000 },
     ),
     submit.click({ force: true }),
@@ -172,20 +176,16 @@ async function submitSearch(page: Page, query: string): Promise<SearchEvidence> 
 
   const resultsUpdated = await page
     .waitForFunction(
-      (expected) => {
-        const field = document.querySelector<HTMLInputElement>(
-          'input[placeholder="Cerca prodotto"], input[placeholder*="Clicca qui per cercare un articolo" i]',
-        );
+      ({ expected, searchSelector, gridSelector }) => {
+        const field = document.querySelector<HTMLInputElement>(searchSelector);
         const currentUrls = [...new Set(
-          [...document.querySelectorAll<HTMLAnchorElement>(
-            '.ecCatalogComp-cells .ecCatalogComp-cell a[href*="/catalogo-articoli/prodotti/"]',
-          )]
+          [...document.querySelectorAll<HTMLAnchorElement>(gridSelector)]
             .map((anchor) => anchor.href),
         )];
         const hasNoResults = /Nessun Risultato per la ricerca indicata\.?/i.test(document.body.innerText);
         return (!field || !field.value || field.value === expected) && (currentUrls.length > 0 || hasNoResults);
       },
-      query,
+      { expected: query, searchSelector: TECNO_GARDEN_SEARCH_SELECTOR, gridSelector: TECNO_GARDEN_GRID_SELECTOR },
       { timeout: 12_000 },
     )
     .then(() => true)
@@ -206,7 +206,7 @@ async function submitSearch(page: Page, query: string): Promise<SearchEvidence> 
     displayedQuery: await input.inputValue(),
     requestMatchedQuery,
     resultCount: await page
-      .locator(`.ecCatalogComp-cells .ecCatalogComp-cell a[href*="${TECNO_GARDEN_PRODUCT_PATH}"]`)
+      .locator(TECNO_GARDEN_GRID_SELECTOR)
       .count(),
     noResultsText,
   });
@@ -222,7 +222,7 @@ async function submitSearch(page: Page, query: string): Promise<SearchEvidence> 
 
 export async function collectTecnoGardenProductUrls(page: Page): Promise<string[]> {
   const hrefs = await page
-    .locator(`.ecCatalogComp-cells .ecCatalogComp-cell a[href*="${TECNO_GARDEN_PRODUCT_PATH}"]`)
+    .locator(TECNO_GARDEN_GRID_SELECTOR)
     .evaluateAll((anchors) => anchors.map((anchor) => (anchor as HTMLAnchorElement).href));
 
   return [...new Set(hrefs)]
@@ -234,7 +234,7 @@ export async function collectTecnoGardenProductUrls(page: Page): Promise<string[
         return false;
       }
     })
-    .slice(0, 30);
+    .slice(0, TECNO_GARDEN_MAX_PRODUCTS);
 }
 
 export async function extractTecnoGardenOffer(page: Page, query: string, url: string): Promise<Offer | undefined> {

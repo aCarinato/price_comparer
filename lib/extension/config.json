@@ -1,0 +1,11 @@
+{
+  "extensionId": "iecaedgjnjaihdmjignbdnkkbkemnmkd",
+  "publicKey": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAl49Wz8Z/9z4ZLDOoK1uopdvcCsLMayBefkEk3hCVmKJhW5yBIDZBC7gyZaYOPh2RTa1EcFKgfhC9HiBJ62p7wCsGRK0lOwY/KVmUthZ/+5xC3zU6Zrv6E08VcyypSdOkKZ/8J/u5R0qMOxeGSbUnCE42hvHcHBqjvmF04gJ067sImKV0E0yjMtTtl+rQFXqJl0DuH0YEnMx9ZNb9tiUJsMX9RMm9SIBcyiNgORrqw9Z9p+AF51Jrct3LhU8yU83jL+QZft+biCA85cYtu07zt4dWADa0Yn8teL4wKRw5EnKbx38Nv7gZu860W45M4zoxmIs816wXcTqmX/izhc8smwIDAQAB",
+  "allowedAppOrigins": [
+    "http://localhost:3000",
+    "http://127.0.0.1:3000"
+  ],
+  "protocolVersion": 1,
+  "maxMessageBytes": 512,
+  "handshakeTimeoutMs": 1500
+}

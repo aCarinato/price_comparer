@@ -14,10 +14,16 @@
     "login:granit": "node scripts/login-granit.mjs",
     "login:errezeta": "node scripts/login-errezeta.mjs",
     "test:kramp-login": "node scripts/test-kramp-login.mjs",
-    "playwright:install": "playwright install chromium"
+    "playwright:install": "playwright install chromium",
+    "extension:dev": "npm --prefix extension run dev",
+    "extension:build": "npm --prefix extension run build",
+    "extension:build:production": "npm --prefix extension run build:production",
+    "extension:check": "npm --prefix extension run check",
+    "extension:test": "node --import tsx --test tests/extension-*.test.ts",
+    "extension:test:browser": "node scripts/test-extension-tecnogarden.mjs"
   },
   "dependencies": {
-    "next": "16.4.3",
+    "next": "16.5.3",
     "openai": "^7.45.1",
     "playwright": "^1.64.1",
     "react": "19.3.0",
@@ -28,7 +34,7 @@
     "@types/react": "^19",
     "@types/react-dom": "^19",
     "eslint": "^9",
-    "eslint-config-next": "16.4.3",
+    "eslint-config-next": "16.5.3",
     "tsx": "^4.23.15",
     "typescript": "^5"
   }

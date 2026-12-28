@@ -1,0 +1,21 @@
+{
+  "name": "ricambi-chiari-chrome-extension",
+  "version": "0.2.1",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.12.0"
+  },
+  "scripts": {
+    "dev": "wxt --mode pilot",
+    "build": "wxt build --mode pilot && node scripts/verify-build.mjs pilot",
+    "build:production": "wxt build && node scripts/verify-build.mjs production",
+    "check": "wxt prepare && tsc --noEmit --project tsconfig.json",
+    "postinstall": "wxt prepare"
+  },
+  "devDependencies": {
+    "typescript": "5.9.3",
+    "vite": "8.4.6",
+    "wxt": "0.21.5"
+  }
+}

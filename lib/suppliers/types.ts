@@ -56,7 +56,7 @@ export type SupplierResultStatus =
   | "partial";
 
 export interface LookupRunMetadata {
-  method: LookupMethod;
+  method: LookupMethod | "chrome_extension";
   model?: AgentModel;
   durationMs: number;
   phases?: LookupPhaseTiming[];
@@ -76,6 +76,9 @@ export type LookupDiagnosticCode =
   | "product_extraction_partial"
   | "product_extraction_failed"
   | "browser_unavailable"
+  | "extension_permission_denied"
+  | "extension_tab_closed"
+  | "extension_tab_released"
   | "navigation_failed"
   | "lookup_timeout";
 
