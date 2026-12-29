@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { setImmediate } from "node:timers/promises";
-import { BatchScheduler, type StoredRun } from "../extension/batch/scheduler";
+import { BatchScheduler, type ExecutionWindow, type ExecutionWindows, type StoredRun } from "../extension/batch/scheduler";
 import {
   batchCounts, batchReply, batchRequest, batchSelection, batchTasks, readBatch, validateBatchReply, validateBatchRequest,
   type BatchSelection, type BatchTask, type ChromeBatch,
@@ -22,7 +22,7 @@ const selection: BatchSelection = { partNumbers: codes, suppliers: sites };
 const start = batchRequest({ type: "START_BATCH", ...selection }, "start");
 const empty = { status: "no_matches" as const, candidateCount: 0, products: [], durationMs: 42 };
 
-function fixture(concurrency = 4) {
+function fixture(concurrency = 4, windows?: ExecutionWindows) {
   let stored: StoredRun | undefined;
   let time = 100;
   let timer: number | undefined;
@@ -33,7 +33,7 @@ function fixture(concurrency = 4) {
     task: BatchTask; signal: AbortSignal; resolve(reply: unknown): void; reject(error: Error): void;
   }>();
   const options = {
-    version, concurrency, now: () => time, delayMs: () => 10,
+    windows, version, concurrency, now: () => time, delayMs: () => 10,
     load: async () => structuredClone(stored),
     used: async (id: string) => used.has(id),
     save: async (run?: StoredRun, id?: string) => {
@@ -42,7 +42,7 @@ function fixture(concurrency = 4) {
     },
     schedule: (ms?: number) => { timer = ms; },
     lookup: (task: BatchTask, windowId: number, signal: AbortSignal) => {
-      assert.equal(windowId, owner.windowId);
+      assert.equal(windowId, stored?.execution?.windowId ?? owner.windowId);
       assert.equal(stored?.batch.tasks.find(t => t.id === task.id)?.state, "running");
       assert.ok(!active.has(task.supplier));
       calls.push(task);
@@ -267,6 +267,7 @@ test("the provider sends a single bounded start and keeps older Chrome builds si
   const input = { ...selection, method: "chrome_extension" as const, agentModel: "gpt-6-astra" as const, extensionVersion: version };
   await assert.rejects(executeSearch({ ...input, extensionVersion: "0.6.0" }), /0\.7\.0/);
   await assert.rejects(executeSearch({ ...input, suppliers: ["granit", "kramp"] }), /Granit/);
+  await assert.rejects(executeSearch({ ...input, separateWindow: true }), /0\.7\.1/);
   assert.equal(batchSelection(codes, ["kramp", "granit"]), undefined);
   const result = await executeSearch({ ...input, partNumbers: [...codes, codes[0]] });
   assert.ok("batchId" in result);
@@ -274,4 +275,117 @@ test("the provider sends a single bounded start and keeps older Chrome builds si
   assert.deepEqual(result.partNumbers, codes);
   assert.ok(validateBatchRequest(sent[0], sender).ok);
   assert.equal(request.mock.callCount(), 0);
+});
+
+const separate: BatchSelection = { ...selection, executionMode: "separate" };
+const execution = { windowId: 20, progressTabId: 21, documentId: "progress-doc" };
+
+function executionFixture() {
+  const closed: ExecutionWindow[] = [];
+  const windows: ExecutionWindows = {
+    open: async () => execution,
+    verify: async ref => ref.documentId === execution.documentId,
+    close: async ref => { closed.push(ref); },
+  };
+  return { f: fixture(4, windows), closed, windows };
+}
+
+test("the dedicated window is an exact opt-in with no caller-supplied tab or window IDs", () => {
+  const grant = { ...start, executionMode: "separate" as const };
+  const request = validateBatchRequest(grant, sender);
+  assert.ok(request.ok);
+  assert.deepEqual(request.request, grant);
+  for (const patch of [{ executionMode: "hidden" }, { executionMode: true }, { windowId: 20 },
+    { tabId: 21 }, { url: "chrome://settings" }, { incognito: true }, { suppliers: ["granit"] }]) {
+    assert.equal(validateBatchRequest({ ...grant, ...patch }, sender).ok, false);
+  }
+  const response = batchReply("start", "0.7.1", {
+    ...selection, batchId: "x", startedAt: 1, tasks: batchTasks("x", selection),
+  }, true);
+  assert.equal(validateBatchReply(response, grant, "start", "0.7.1"), undefined);
+});
+
+test("cancel while Chrome creates a window cleans up a late progress tab without dispatch", async () => {
+  const { f, closed, windows } = executionFixture();
+  let resolve!: (ref: ExecutionWindow) => void;
+  windows.open = () => new Promise(done => { resolve = done; });
+  const id = await f.start(separate);
+  assert.equal(f.calls.length, 0);
+  await f.scheduler.control(owner, id, "CANCEL_BATCH");
+  assert.equal(batchCounts(f.batch).cancelled, 6);
+  assert.equal(f.scheduler.busy, true);
+  resolve(execution);
+  await setImmediate();
+  await f.scheduler.wake();
+  assert.deepEqual(closed, [execution]);
+  assert.equal(f.scheduler.busy, false);
+  assert.equal(f.calls.length, 0);
+});
+
+test("a creation failure cannot fall back to the app window or recreate itself", async () => {
+  const { f, windows } = executionFixture();
+  let opens = 0;
+  windows.open = async () => { opens++; throw new Error("unavailable"); };
+  await f.start(separate);
+  await setImmediate();
+  await f.scheduler.wake();
+  assert.equal(opens, 1);
+  assert.equal(f.batch.interruption, "window_unavailable");
+  assert.equal(batchCounts(f.batch).failed, 6);
+  assert.ok(readBatch(f.batch, version));
+  assert.equal(f.calls.length, 0);
+});
+
+test("the progress tab has no external ownership and cancellation drains workers before cleanup", async () => {
+  const { f, closed } = executionFixture();
+  const id = await f.start(separate);
+  await f.advance();
+  assert.deepEqual(f.scheduler.dedicatedRun?.owner, owner);
+  assert.deepEqual(f.scheduler.dedicatedRun?.execution, execution);
+  assert.equal(f.active.size, 3);
+  assert.equal(await f.scheduler.control({ ...owner, tabId: execution.progressTabId }, id, "CANCEL_BATCH"), undefined);
+  await f.finish("kramp");
+  await f.scheduler.control(owner, id, "CANCEL_BATCH");
+  await f.finish("tecnogarden");
+  assert.deepEqual(closed, []);
+  await f.finish("errezeta");
+  assert.deepEqual(closed, [execution]);
+  assert.equal(batchCounts(f.batch).completed, 1);
+  assert.equal(batchCounts(f.batch).cancelled, 5);
+  await f.scheduler.windowLost(id);
+  assert.equal(f.batch.interruption, undefined);
+});
+
+test("a worker cannot re-adopt matching window and tab IDs when the progress document changed", async () => {
+  const { f, windows, closed } = executionFixture();
+  await f.start(separate);
+  await f.advance();
+  await f.finish("kramp");
+  const calls = f.calls.length;
+  windows.verify = async () => false;
+  const restored = new BatchScheduler(f.options);
+  await restored.ready;
+  await restored.wake();
+  assert.equal(f.calls.length, calls);
+  assert.deepEqual(closed, []);
+  assert.equal(batchCounts(f.batch).completed, 1);
+  assert.equal(f.batch.interruption, "window_unavailable");
+  assert.equal(restored.busy, false);
+});
+
+test("a late close callback cannot cancel a completed run or displace a later one", async () => {
+  const { f, closed } = executionFixture();
+  const id = await f.start({ ...separate, suppliers: ["kramp"] });
+  await f.advance();
+  await f.finish("kramp");
+  await f.advance();
+  await f.finish("kramp");
+  await f.scheduler.windowLost(id);
+  assert.equal(batchCounts(f.batch).completed, 2);
+  assert.deepEqual(closed, [execution]);
+  assert.ok(await f.scheduler.start(owner, "second", separate));
+  await f.advance();
+  await f.scheduler.windowLost(id);
+  assert.ok(f.scheduler.busy);
+  assert.equal(f.batch.interruption, undefined);
 });

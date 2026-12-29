@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="it">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Ricerca in corso · Ricambi Chiari</title>
+    <link rel="stylesheet" href="./style.css">
+  </head>
+  <body>
+    <main>
+      <header><span aria-hidden="true">R</span>Ricambi Chiari</header>
+      <section>
+        <p class="eyebrow">Ricerca multipla</p>
+        <h1>Ricerca in corso</h1>
+        <p id="intro">Puoi continuare a lavorare nella finestra principale. Lascia selezionata questa scheda per evitare di interrompere le ricerche dei fornitori.</p>
+        <div class="total" role="status">
+          <strong id="total">Preparazione della ricerca…</strong>
+          <progress aria-label="Avanzamento complessivo"></progress>
+        </div>
+        <div id="suppliers"></div>
+        <p id="notice" role="alert"></p>
+        <footer>
+          <button id="back" disabled>Torna a Ricambi Chiari</button>
+          <button id="cancel" disabled>Annulla batch</button>
+        </footer>
+      </section>
+      <aside>Chiudendo questa scheda o la finestra interrompi il batch. I risultati già ottenuti restano disponibili nell’app.</aside>
+    </main>
+    <script type="module" src="./main.ts"></script>
+  </body>
+</html>

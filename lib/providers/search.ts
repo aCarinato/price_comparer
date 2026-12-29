@@ -5,7 +5,7 @@ import { isValidPartNumber, MAX_BATCH_CODES } from "../search-input";
 import type {
   AgentModel, BatchSearchJob, DisplaySupplierLookupResult, ResultSupplierId, SearchResponse,
 } from "../suppliers/types";
-import { atLeastVersion, BATCH_VERSION, COMPARISON_VERSION, METHODS, supportsMethod, supplierAvailability, type ExecutionMethod } from "./capabilities";
+import { atLeastVersion, BATCH_VERSION, COMPARISON_VERSION, METHODS, WINDOW_VERSION, supportsMethod, supplierAvailability, type ExecutionMethod } from "./capabilities";
 import { failedLookup } from "./outcomes";
 
 interface SearchInput {
@@ -14,15 +14,19 @@ interface SearchInput {
   partNumbers: string[];
   agentModel: AgentModel;
   extensionVersion?: string;
+  separateWindow?: boolean;
 }
 
-export function searchIssue({ method, suppliers, partNumbers, extensionVersion }: SearchInput): string | undefined {
+export function searchIssue({ method, suppliers, partNumbers, extensionVersion, separateWindow }: SearchInput): string | undefined {
   if (!Object.hasOwn(METHODS, method)) return "Metodo di ricerca non supportato.";
   if (!partNumbers.length) return "Inserisci almeno un codice prodotto.";
   if (partNumbers.length > 1 && !METHODS[method].batch) return "Per più codici seleziona Playwright o lascia un solo codice.";
   if (partNumbers.length > MAX_BATCH_CODES) return `Puoi cercare al massimo ${MAX_BATCH_CODES} codici per volta.`;
   if (!partNumbers.every(isValidPartNumber)) return "Inserisci codici validi di massimo 64 caratteri.";
   if (method === "chrome_extension" && partNumbers.length > 1) {
+    if (separateWindow && extensionVersion && !atLeastVersion(extensionVersion, WINDOW_VERSION)) {
+      return `Per la finestra separata aggiorna l’estensione alla versione ${WINDOW_VERSION} o scegli la finestra attuale.`;
+    }
     if (suppliers.includes("granit")) return "Granit richiede il primo piano per un solo codice. Deselezionalo per il batch o scegli Playwright per gli altri fornitori.";
     if (extensionVersion && !atLeastVersion(extensionVersion, BATCH_VERSION)) {
       return `Per più codici aggiorna l’estensione alla versione ${BATCH_VERSION} o successiva.`;
@@ -114,6 +118,7 @@ export async function executeSearch(input: SearchInput, onProgress?: Progress): 
     if (method === "chrome_extension") {
       const selection = batchSelection(partNumbers, suppliers);
       if (!selection || !input.extensionVersion) throw new Error("Selezione non valida per il batch Chrome.");
+      if (input.separateWindow) selection.executionMode = "separate";
       return chromeBatch({ type: "START_BATCH", ...selection }, input.extensionVersion);
     }
     return batchRequest("POST", undefined, JSON.stringify({ method, partNumbers, suppliers }));

@@ -6,6 +6,7 @@ import { tecnoGardenLookupReply } from "../../lib/extension/tecnogarden-protocol
 import { collectErrezeta, errezetaPermissions } from "../suppliers/errezeta";
 import { collectKramp, krampPermissions } from "../suppliers/kramp";
 import { collectTecnoGarden, tecnoGardenPermissions } from "../suppliers/tecnogarden";
+import { executionWindows, observeWindow } from "./execution-window";
 import { BatchScheduler, type StoredRun } from "./scheduler";
 
 const ALARM = "chrome-batch";
@@ -34,6 +35,10 @@ export function createBatchScheduler() {
   const scheduler = new BatchScheduler({
     version: browser.runtime.getManifest().version,
     now: Date.now,
+    windows: executionWindows,
+    changed() {
+      void browser.runtime.sendMessage("PROGRESS_CHANGED").catch(() => undefined);
+    },
     lookup,
     async load() {
       const encoded = (await storage.get(KEY))[KEY];
@@ -62,5 +67,5 @@ export function createBatchScheduler() {
   browser.alarms.onAlarm.addListener(alarm => {
     if (alarm.name === ALARM) void scheduler.wake().catch(() => scheduler.halt());
   });
-  return scheduler;
+  return { scheduler, onOwnerPoll: observeWindow(scheduler) };
 }

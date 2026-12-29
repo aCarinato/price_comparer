@@ -15,7 +15,8 @@ import {
 export const MAX_ACTIVE_SUPPLIERS = 4;
 export const MAX_BATCH_BYTES = 4 * 1024 * 1024;
 export const BATCH_COMMANDS = ["START_BATCH", "GET_BATCH_STATUS", "CANCEL_BATCH", "CLEAR_BATCH"] as const;
-export type BatchSelection = { partNumbers: string[]; suppliers: ChromeBatchSupplier[] };
+// Omit the mode on the wire for the original 0.7.0 current-window flow.
+export type BatchSelection = { executionMode?: "separate"; partNumbers: string[]; suppliers: ChromeBatchSupplier[] };
 export type BatchOperation =
   | ({ type: "START_BATCH" } & BatchSelection)
   | { type: "GET_BATCH_STATUS" | "CANCEL_BATCH" | "CLEAR_BATCH"; batchId: string };
@@ -42,9 +43,15 @@ export function validateBatchRequest(value: unknown, sender: ExternalMessageSend
     return { ok: false as const, requestId, code: "INVALID_ORIGIN" as const, message: "Expected top-level app page." };
   }
   const { type, batchId } = message;
-  if (type === "START_BATCH" && hasExactKeys(message, ["partNumbers", "protocolVersion", "requestId", "suppliers", "type"])) {
+  if (type === "START_BATCH") {
+    const separate = message.executionMode === "separate";
+    const keys = ["partNumbers", "protocolVersion", "requestId", "suppliers", "type"];
+    if (separate) keys.unshift("executionMode");
     const selection = batchSelection(message.partNumbers, message.suppliers);
-    if (selection) return { ok: true as const, origin, request: batchRequest({ type, ...selection }, requestId) };
+    if (selection && hasExactKeys(message, keys)) {
+      if (separate) selection.executionMode = "separate";
+      return { ok: true as const, origin, request: batchRequest({ type, ...selection }, requestId) };
+    }
   }
   if ((type === "GET_BATCH_STATUS" || type === "CANCEL_BATCH" || type === "CLEAR_BATCH") &&
       hasExactKeys(message, ["batchId", "protocolVersion", "requestId", "type"]) && isRequestId(batchId)) {
@@ -64,6 +71,7 @@ export interface BatchTask {
   reply: unknown;
 }
 export interface ChromeBatch extends BatchSelection {
+  interruption?: "window_unavailable" | "window_closed";
   batchId: string;
   startedAt: number;
   tasks: BatchTask[];
@@ -126,7 +134,14 @@ function timestamp(value: unknown): value is number {
 
 // Validate the entire ordered cross product before exposing any supplier data.
 export function readBatch(value: unknown, version: string): ChromeBatchView | undefined {
-  if (!isRecord(value) || !hasExactKeys(value, ["batchId", "partNumbers", "startedAt", "suppliers", "tasks"]) ||
+  if (!isRecord(value)) return;
+  const keys = ["batchId", "partNumbers", "startedAt", "suppliers", "tasks"];
+  if (value.executionMode === "separate") keys.push("executionMode");
+  const interruption = value.interruption;
+  if (value.executionMode === "separate" && (interruption === "window_unavailable" || interruption === "window_closed")) {
+    keys.push("interruption");
+  }
+  if (!hasExactKeys(value, keys.sort()) ||
       !isRequestId(value.batchId) || value.batchId.length > 44 || !timestamp(value.startedAt) ||
       !Array.isArray(value.tasks) || (serializedByteLength(value) ?? Infinity) > MAX_BATCH_BYTES) return;
   const selection = batchSelection(value.partNumbers, value.suppliers);
@@ -154,7 +169,13 @@ export function readBatch(value: unknown, version: string): ChromeBatchView | un
       tasks.push({ ...task, result });
     }
   }
-  return { ...selection, tasks, batchId: value.batchId, startedAt: value.startedAt };
+  const batch: ChromeBatchView = { ...selection, tasks, batchId: value.batchId, startedAt: value.startedAt };
+  if (value.executionMode === "separate") batch.executionMode = "separate";
+  if (interruption === "window_unavailable" || interruption === "window_closed") {
+    if (tasks.some(unfinished)) return;
+    batch.interruption = interruption;
+  }
+  return batch;
 }
 
 export function batchReply(requestId: string, extensionVersion: string, batch: ChromeBatch | null, ok: boolean) {
@@ -171,7 +192,7 @@ export function validateBatchReply(value: unknown, operation: BatchOperation, re
   const batch = readBatch(value.batch, version);
   if (!batch) return;
   if (operation.type === "START_BATCH") {
-    if (JSON.stringify(batch.partNumbers) !== JSON.stringify(operation.partNumbers) ||
+    if (batch.executionMode !== operation.executionMode || JSON.stringify(batch.partNumbers) !== JSON.stringify(operation.partNumbers) ||
         JSON.stringify(batch.suppliers) !== JSON.stringify(operation.suppliers)) return;
   } else if (batch.batchId !== operation.batchId || (operation.type === "CANCEL_BATCH" && batch.tasks.some(unfinished))) return;
   return batch;

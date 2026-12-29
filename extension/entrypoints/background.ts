@@ -60,7 +60,7 @@ const permissionsFor = {
 
 export default defineBackground(() => {
   if (import.meta.env.MODE !== "pilot") return;
-  const batches = createBatchScheduler();
+  const { scheduler: batches, onOwnerPoll } = createBatchScheduler();
   const recentRequests = new Set<string>();
   let lookupActive = false;
   // Only the initiating document may spend these single-use IDs, for this reference.
@@ -100,11 +100,15 @@ export default defineBackground(() => {
       if (request.type !== "START_BATCH") {
         void batches.control(owner, request.batchId, request.type).then(batch => {
           if (batch === undefined) deny();
-          else sendResponse(batchReply(request.requestId, version, batch, true));
+          else {
+            if (request.type === "GET_BATCH_STATUS" && batch) onOwnerPoll(batch.batchId, owner);
+            sendResponse(batchReply(request.requestId, version, batch, true));
+          }
         }, deny);
         return true;
       }
-      if (lookupActive || comparison || batches.busy || recentRequests.has(request.requestId)) {
+      if ((request.executionMode === "separate" && sender.tab?.incognito) ||
+          lookupActive || comparison || batches.busy || recentRequests.has(request.requestId)) {
         deny();
         return false;
       }

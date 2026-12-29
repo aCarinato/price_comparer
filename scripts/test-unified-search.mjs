@@ -2,9 +2,10 @@ import assert from "node:assert/strict";
 import { cp, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { testExecutionWindow } from "./test-execution-window.mjs";
 import { chromium } from "playwright";
 import { CHROME_EXTENSION_ID } from "../lib/extension/config.ts";
-import { BATCH_VERSION } from "../lib/providers/capabilities.ts";
+import { WINDOW_VERSION } from "../lib/providers/capabilities.ts";
 
 const app = "http://127.0.0.1:3000";
 const query = "00698369";
@@ -44,6 +45,7 @@ async function fixture(extension) {
   const batches = [];
   const codes = Array.from({ length: 10 }, (_, index) => "00" + (698369 + index));
   const requests = { tecnogarden: [], errezeta: [], kramp: [] };
+  const batchFixture = extension === "batch" || extension === "window";
   let holdKramp = false;
   let expireErrezeta = false;
   let sessions = 0;
@@ -53,6 +55,7 @@ async function fixture(extension) {
     // Serve only the static Next build. No API request reaches a real server or saved login.
     await context.route("**/*", async route => {
       const request = route.request();
+      if (request.url().startsWith(`chrome-extension://${CHROME_EXTENSION_ID}/`)) return route.continue();
       const { origin, pathname, searchParams } = new URL(request.url());
       if (origin === app) {
         if (pathname === "/") return html(route, home);
@@ -111,7 +114,7 @@ async function fixture(extension) {
           return route.fulfill({ json: { job } });
         }
       }
-      if (extension === "batch" && origin === "https://www.tecnogarden.com") {
+      if (batchFixture && origin === "https://www.tecnogarden.com") {
         if (pathname === "/") return html(route, `<a href="#account">Esci</a>
           <form action="/catalogo-articoli"><input placeholder="Cerca prodotto"><button type="submit">Cerca</button></form>
           <div class="ecCatalogComp-cells"></div><script>
@@ -130,7 +133,7 @@ async function fixture(extension) {
       }
       if (extension && request.method() === "GET" && request.isNavigationRequest()) {
         visits.push(pathname);
-        if (extension === "batch" && origin === "https://errezetagarden.com") {
+        if (batchFixture && origin === "https://errezetagarden.com") {
           const account = '<header><div class="user-info"><a href="/?mylogout=">Esci</a></div></header>';
           const code = searchParams.get("s");
           if (!code && pathname === "/") return html(route, account + "<main>Catalogo</main>");
@@ -149,7 +152,7 @@ async function fixture(extension) {
           const signedIn = '<script id="__NEXT_DATA__" type="application/json">{"props":{"pageProps":{"isLoggedIn":true}}}</script>';
           if (pathname === "/shop-it/it") return html(route, signedIn + "<main>Catalogo</main>");
           const code = pathname.split("/").at(-1);
-          if (extension === "batch" && pathname.startsWith("/shop-it/it/search/") && codes.includes(code)) {
+          if (batchFixture && pathname.startsWith("/shop-it/it/search/") && codes.includes(code)) {
             requests.kramp.push(code);
             if (holdKramp) return html(route, signedIn + "<main>Attendi</main>");
             return html(route, signedIn + `<main><p>Purtroppo! Non abbiamo trovato risultati per la ricerca “${code}”.</p></main>`);
@@ -226,11 +229,21 @@ async function fixture(extension) {
       assert.equal(searches[1].method, "deterministic");
       assert.equal(await input.inputValue(), query);
       console.log("PASS missing extension, local methods, supplier choices, reference, overlap and batch cancellation");
+    } else if (extension === "window") {
+      await text("Versione " + WINDOW_VERSION);
+      await testExecutionWindow({
+        page, context, codes, requests,
+        hold(value) { holdKramp = value; },
+        expire(value) { expireErrezeta = value; },
+      });
+      assert.deepEqual(batches, []);
+      assert.deepEqual(searches, []);
     } else if (extension === "batch") {
-      await text("Versione " + BATCH_VERSION);
+      await text("Versione " + WINDOW_VERSION);
       const pagesBefore = context.pages().length;
       const checks = sessions;
       await input.fill([...codes, query].join("\n"));
+      assert.ok(await page.getByRole("radio", { name: "Finestra attuale" }).isChecked());
       await page.getByRole("button", { name: "Cerca 10 codici" }).click();
       await text("Batch Chrome in corso");
       const rows = page.locator("details");
@@ -256,6 +269,8 @@ async function fixture(extension) {
       assert.ok(await method("chrome_extension").isChecked());
       await page.getByText("30 di 30 ricerche concluse").waitFor({ timeout: 115_000 });
       const snapshot = await send(page, { type: "GET_BATCH_STATUS", batchId });
+      assert.equal(snapshot.batch.executionMode, undefined);
+      assert.ok(!context.pages().some(tab => tab.url().endsWith("/progress.html")));
       assert.deepEqual(snapshot.batch.tasks.filter(task => task.state !== "completed"), []);
       assert.equal(await rows.locator('[data-state="completed"]').count(), 30);
       for (const supplier of parts) assert.deepEqual(requests[supplier], codes);
@@ -298,7 +313,7 @@ async function fixture(extension) {
       assert.equal(context.pages().length, pagesBefore);
       console.log("PASS Errezeta login expires mid-batch, Tecno Garden finishes independently");
     } else {
-      await text("Versione " + BATCH_VERSION);
+      await text("Versione " + WINDOW_VERSION);
       await text("Abilita Tecno Garden");
       assert.ok(await submit.isDisabled());
       await page.setViewportSize({ width: 390, height: 840 });
@@ -370,7 +385,8 @@ async function fixture(extension) {
 }
 
 try {
-  await fixture(false);
+  const windowsOnly = process.argv.includes("--windows-only");
+  if (!windowsOnly) await fixture(false);
   await cp(pilot, directory, { recursive: true });
   const path = join(directory, "manifest.json");
   const manifest = JSON.parse(await readFile(path, "utf8"));
@@ -379,13 +395,14 @@ try {
   manifest.host_permissions = manifest.optional_host_permissions.filter(origin => !origin.includes("tecnogarden"));
   manifest.optional_host_permissions = manifest.optional_host_permissions.filter(origin => origin.includes("tecnogarden"));
   await writeFile(path, JSON.stringify(manifest));
-  await fixture(true);
+  if (!windowsOnly) await fixture(true);
   manifest.permissions.push(...manifest.optional_permissions);
   manifest.host_permissions.push(...manifest.optional_host_permissions);
   delete manifest.optional_permissions;
   delete manifest.optional_host_permissions;
   await writeFile(path, JSON.stringify(manifest));
-  await fixture("batch");
+  if (!windowsOnly) await fixture("batch");
+  await fixture("window");
 } finally {
   await rm(directory, { recursive: true, force: true });
 }

@@ -33,6 +33,7 @@ export class OwnedSupplierTab {
     browser.tabs.onActivated.addListener(this.onActivated);
     browser.tabs.onUpdated.addListener(this.onUpdated);
     browser.tabs.onRemoved.addListener(this.onRemoved);
+    browser.tabs.onDetached.addListener(this.onDetached);
   }
 
   static async create(options: OwnedTabOptions): Promise<OwnedSupplierTab | undefined> {
@@ -42,7 +43,8 @@ export class OwnedSupplierTab {
       ...(options.windowId !== undefined && { windowId: options.windowId }),
       ...(options.foreground && options.openerTabId !== undefined && { openerTabId: options.openerTabId }),
     });
-    return tab.id === undefined ? undefined : new OwnedSupplierTab(tab.id, tab.windowId, options);
+    if (tab.id === undefined || (options.windowId !== undefined && tab.windowId !== options.windowId)) return;
+    return new OwnedSupplierTab(tab.id, tab.windowId, options);
   }
 
   private readonly onActivated = (info: { tabId: number; windowId: number }) => {
@@ -58,6 +60,10 @@ export class OwnedSupplierTab {
     if (id === this.id && change.url && !this.options.isAllowedLocation(change.url)) {
       this.release("unexpected_destination");
     }
+  };
+
+  private readonly onDetached = (id: number) => {
+    if (id === this.id) this.release("unexpected_destination");
   };
 
   private readonly onRemoved = (id: number) => {
@@ -79,7 +85,7 @@ export class OwnedSupplierTab {
   }
 
   private matchesSelection(tab: Browser.tabs.Tab): boolean {
-    return this.options.foreground ? tab.active && tab.windowId === this.windowId : !tab.active;
+    return tab.windowId === this.windowId && (this.options.foreground ? tab.active : !tab.active);
   }
 
   async current(): Promise<Browser.tabs.Tab> {
@@ -91,7 +97,8 @@ export class OwnedSupplierTab {
       this.terminate({ status: "tab_closed" });
       throw error;
     }
-    if (!this.matchesSelection(tab)) this.release(this.options.foreground ? undefined : "activated");
+    if (tab.windowId !== this.windowId) this.release("unexpected_destination");
+    else if (!this.matchesSelection(tab)) this.release(this.options.foreground ? undefined : "activated");
     else if ((tab.pendingUrl && !this.options.isAllowedLocation(tab.pendingUrl)) ||
         (tab.url && !this.options.isAllowedLocation(tab.url))) {
       this.release("unexpected_destination");
@@ -155,5 +162,6 @@ export class OwnedSupplierTab {
     browser.tabs.onActivated.removeListener(this.onActivated);
     browser.tabs.onUpdated.removeListener(this.onUpdated);
     browser.tabs.onRemoved.removeListener(this.onRemoved);
+    browser.tabs.onDetached.removeListener(this.onDetached);
   }
 }

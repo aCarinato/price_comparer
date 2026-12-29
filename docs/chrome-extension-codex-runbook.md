@@ -1,6 +1,6 @@
 # Ricambi Chiari — Codex runbook for VS Code
 
-**12 steps · 6 chats · one repository**
+**12 numbered steps plus Step 8B · 6 chats · one repository**
 
 Open `price_comparer` in VS Code. Put the existing specification at `docs/chrome-extension-specification.md`. Keep this guide open beside Codex. Codex creates the progress file in Step 1.
 
@@ -11,7 +11,7 @@ Open `price_comparer` in VS Code. Put the existing specification at `docs/chrome
 | 1 | 1 | Current project chat | Baseline |
 | 2 | 2–3 | New at Step 2 | Extension and first lookup |
 | 3 | 4–6 | New at Step 4 | Remaining suppliers |
-| 4 | 7–9 | New at Step 7 | Shared UI, batches and recovery |
+| 4 | 7–9 including 8B | New at Step 7 | Shared UI, batches, execution window and recovery |
 | 5 | 10–11 | New at Step 10 | Measurements and Windows pilot |
 | 6 | 12 | New at Step 12 | Independent decision |
 
@@ -241,6 +241,32 @@ Do not start live supplier searches, commit, push or deploy. Stop after Phase 7.
 ```
 
 **Your check.** Start with five codes and two supported suppliers. Watch the faster supplier advance independently. Cancel partway and check completed results remain. Then try ten codes. Keep the 40-code run for later.
+
+---
+
+## Step 8B — Dedicated Chrome execution window
+
+**Codex chat 4.** Use the same chat as Step 8. This intermediate step is Phase 7B.
+
+**Paste this prompt**
+
+```text
+Read AGENTS.md, README.md, docs/chrome-extension-specification.md and
+docs/chrome-extension-progress.md. Inspect the existing Phase 7 scheduler,
+tab ownership and batch UI. Work only on Phase 7B.
+
+Add an optional separate, unfocused normal Chrome window in the same profile.
+Keep current-window execution available. Preserve app authority, select a
+bundled progress page and use inactive supplier tabs. Support safe return,
+cancellation, interruption and individual cleanup. Leave personal tabs alone.
+Preserve the ten-code limit, single searches and foreground-only Granit.
+
+Run offline tests for both modes and window ownership. Document the results
+and manual checks. No independent live searches, commits, pushes or deployment.
+Stop before Phase 8.
+```
+
+**Your check.** [Compare both modes with five codes and two suppliers](chrome-extension-progress.md#phase-7b--dedicated-chrome-execution-window-2026-12-29). Check normal work, manual minimisation, interruption, cancellation and personal tabs.
 
 ---
 

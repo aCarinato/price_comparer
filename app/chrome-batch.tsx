@@ -138,7 +138,8 @@ export function ChromeBatchResults({ batch, changing, change, renderResult }: {
       <div className={styles.batchProgress} role="status">
         <div>
           <div>
-            <strong>{active ? "Batch Chrome in corso" : counts.cancelled ? "Batch Chrome annullato" : "Batch Chrome terminato"}</strong>
+            {batch.executionMode === "separate" && <small>Finestra separata</small>}
+            <strong>{batch.interruption ? "Batch Chrome interrotto" : active ? "Batch Chrome in corso" : counts.cancelled ? "Batch Chrome annullato" : "Batch Chrome terminato"}</strong>
             <strong>{finished} di {counts.total} ricerche concluse</strong>
             <small>In attesa {counts.pending} · In corso {counts.running} · Completate {counts.completed} · Errori {counts.failed} · Annullate {counts.cancelled} · Da verificare {counts.intervention}</small>
           </div>
@@ -149,6 +150,8 @@ export function ChromeBatchResults({ batch, changing, change, renderResult }: {
         </button>
       </div>
       <p className={styles.accessIntro}>
+        {batch.interruption === "window_closed" && "La finestra di ricerca o la scheda di avanzamento non è più disponibile. "}
+        {batch.interruption === "window_unavailable" && "Impossibile verificare la finestra separata. Puoi avviare un nuovo batch nella finestra attuale. "}
         Apri un codice per vedere le offerte già disponibili. {counts.intervention + counts.failed > 0 &&
           "Controlla i fornitori indicati prima di avviare una nuova ricerca per i codici mancanti."}
       </p>

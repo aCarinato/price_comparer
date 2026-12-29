@@ -118,6 +118,14 @@ Each phase has a deliverable and a verification target. Record pending live chec
 
 **Stop after a ten-code controlled test or a documented verification gap.** Leave the Playwright cap unchanged.
 
+### Phase 7B — Dedicated Chrome execution window
+
+- Add an optional unfocused normal window in the same regular profile for Chrome batches. Keep the current window as the comparison baseline and preserve the original app tab's authority.
+- Use one selected progress page and the existing inactive supplier workflows. Verify ownership before dispatch and cleanup. Stop on lost execution context, preserve completed results and leave user-controlled tabs alone.
+- Exercise both modes and interruption with controlled browser fixtures. Keep Granit in the supervised single-code workflow.
+
+**Stop after the window checks and desktop verification instructions.** Full recovery belongs to Phase 8.
+
 ### Phase 8 — Reliability and recovery
 
 - Test interruption during navigation, duplicate events, tab closure, service worker restart, UI refresh, lost connectivity, login expiry and cancellation races.

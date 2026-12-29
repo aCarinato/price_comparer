@@ -2,7 +2,7 @@
 
 import Image from "next/image";
 import { FormEvent, useCallback, useEffect, useRef, useState } from "react";
-import { atLeastVersion, COMPARISON_VERSION, LOCAL_SUPPLIERS, METHOD_IDS, METHODS, SUPPLIER_IDS, SUPPLIERS, supplierAvailability, type ExecutionMethod } from "@/lib/providers/capabilities";
+import { atLeastVersion, COMPARISON_VERSION, LOCAL_SUPPLIERS, METHOD_IDS, METHODS, SUPPLIER_IDS, SUPPLIERS, WINDOW_VERSION, supplierAvailability, type ExecutionMethod } from "@/lib/providers/capabilities";
 import { getLocalSessions, updateLocalSession } from "@/lib/providers/local-sessions";
 import { cancelBatch, executeSearch, getBatch, searchIssue } from "@/lib/providers/search";
 import { confirmedEmpty, permissionDenied, resultHeading } from "@/lib/providers/outcomes";
@@ -281,10 +281,12 @@ export default function SearchClient() {
   const [enabling, setEnabling] = useState<ResultSupplierId>();
   const [progress, setProgress] = useState<{ supplier: ResultSupplierId; completed: DisplaySupplierLookupResult[] }>();
   const running = useRef<string | null>(null);
+  const [separateWindow, setSeparateWindow] = useState(false);
   const restoreForm = useCallback((batch: ChromeBatchView) => {
     setMethod("chrome_extension");
     setPartNumber(batch.partNumbers.join("\n"));
     setSelected(batch.suppliers);
+    setSeparateWindow(batch.executionMode === "separate");
   }, []);
   const chromeJob = useChromeBatch(restoreForm);
   const busy = loading || Boolean(enabling) || Boolean(loginRequest) || chromeJob.active || chromeJob.restoring || chromeJob.changing;
@@ -370,7 +372,7 @@ export default function SearchClient() {
   const loginActive = loginOpen || (!isChrome && loginStates.some(item => item.validity === "checking"));
   // Keep the user's choices across method changes. Only checked, available suppliers run.
   const suppliers = SUPPLIER_IDS.filter(id => selected.includes(id) && !supplierAvailability(id, method, chrome.version));
-  const input = { method, suppliers, partNumbers, agentModel, extensionVersion: chrome.version };
+  const input = { method, suppliers, partNumbers, agentModel, separateWindow, extensionVersion: chrome.version };
   const canEnableSites = isChrome && chrome.version && atLeastVersion(chrome.version, COMPARISON_VERSION);
   const needsPermission = canEnableSites && suppliers.some(id => !chrome.permissions[id]);
   const issue = searchIssue(input);
@@ -517,6 +519,25 @@ export default function SearchClient() {
               </div>
             )}
           </fieldset>
+          {isChrome && partNumbers.length > 1 && (
+            <fieldset className={styles.executionMode} disabled={busy}>
+              <legend>Finestra di ricerca · test</legend>
+              <label>
+                <input type="radio" name="execution" checked={!separateWindow} onChange={() => setSeparateWindow(false)} />
+                Finestra attuale
+              </label>
+              <label>
+                <input type="radio" name="execution" checked={separateWindow} onChange={() => setSeparateWindow(true)}
+                  disabled={!chrome.version || !atLeastVersion(chrome.version, WINDOW_VERSION)} />
+                Finestra separata
+              </label>
+              <p>{!chrome.version || !atLeastVersion(chrome.version, WINDOW_VERSION)
+                ? `La finestra separata richiede l’estensione ${WINDOW_VERSION} o successiva.`
+                : separateWindow
+                  ? "Continua a lavorare qui. Chiudendo la finestra separata o la scheda di avanzamento interrompi il batch."
+                  : "Le schede dei fornitori si aprono qui in background."}</p>
+            </fieldset>
+          )}
           <label htmlFor="part-number">Codici produttore</label>
           <div className={styles.searchRow}>
             <textarea

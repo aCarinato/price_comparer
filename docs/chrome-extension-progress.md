@@ -585,3 +585,78 @@ Early combined browser runs finished 28 of 30 tasks successfully. A trace showed
 | Granit Parts | Supervised foreground single-code Chrome only | Combined comparison, connector suite and batch rejection | Earlier single-code offer check | Pending | Pending | No reliable unattended workflow. A tab with missing prices may remain open. |
 
 Phase 7 stops here. The next step is the operator's five-code check above. Phase 8 recovery hardening has not started.
+
+## Phase 7B — Dedicated Chrome execution window, 2026-12-29
+
+**Step 8B in the runbook. Pilot 0.7.1, protocol 1.** Implemented as an opt-in for batches. The operator confirmed the separate-window batch and page refresh in desktop Chrome.
+
+The operator confirmed the Phase 7 five-code test with Tecno Garden and Kramp in the original window. In another test, selecting the temporary tabs during a three-code, three-supplier run yielded five completed tasks and four needing intervention. That illustrates the takeover rule behind this change. Neither test exercised the new separate window.
+
+### Implementation and safety
+
+- The [app](../app/search-client.tsx) shows **Finestra di ricerca · test** for multi-code Chrome input. **Finestra attuale** is the default and preserves the 0.7.0 request shape. **Finestra separata** requires 0.7.1 or later. Reloading the original app tab restores the active choice. A failed window launch ends the attempt without silently switching modes. Start a fresh batch explicitly to try the other mode.
+- The [protocol](../lib/extension/batch-protocol.ts) allows only the optional `executionMode` value `separate` on a valid start. The user gesture, authorized origin and top-level sender, reference and supplier checks, one-use start ID, individual site grants and existing limits remain in force. The app supplies no window IDs, tab IDs, destination URLs or focus instructions. Separate execution rejects incognito senders. A normal window shares the initiating regular profile's supplier sessions. The extension does not read or transfer cookies or credentials.
+- The [scheduler](../extension/batch/scheduler.ts) retains the original app origin, tab and app window in `owner`. The execution window ID, progress tab ID and Chrome document ID are stored separately while the window is bound. This uses the existing session snapshot. One scheduler still handles all queues, task IDs, pacing, cancellation and results. The only change to dispatch is the target window and the check that its progress document is still present. The same three background connectors and ten-code limit apply. Granit remains supervised, single-code and foreground only. Playwright and AI are unchanged.
+- The [window manager](../extension/batch/execution-window.ts) requests a normal, non-minimized window with `focused: false`. Its initial tab loads the bundled [Italian progress page](../extension/entrypoints/progress/index.html). Supplier tabs open inactive. There is no repeated focus or selection enforcement. The progress page receives counts and supplier names through validated internal messages. It receives no product codes, prices or account data. Worker notifications trigger updates. No heartbeat or persistent page connection is required. The app retains the offers and controls for the user through the existing batch API.
+- **Torna a Ricambi Chiari** makes one focus request. The worker waits up to five seconds for a fresh authorized status poll from the original application tab before selecting it. This avoids reading arbitrary tab URLs and does not navigate another tab if the app has closed. A suspended or heavily throttled app may require a manual return. The progress page can also cancel its own batch. An unrelated copy of the page cannot read counts, cancel or request focus.
+- The browser can finish creating a window after cancellation. In that case the scheduler closes only the verified progress tab and dispatches no work. Normal cleanup waits for active collectors to finish releasing their resources. [Supplier tab ownership](../extension/suppliers/owned-tab.ts) ends on activation, movement to another window, closure or unexpected navigation. Only that supplier stops. A revoked permission stops that supplier under the existing checks. If ownership or the destination cannot be verified, a tab may be left open for manual inspection.
+- Closing the execution window, closing or moving the progress tab, or navigating it away interrupts the batch. Completed results remain available. No replacement window opens automatically. If Chrome selects a supplier tab as a consequence of closing the progress tab, that tab can be released and left open. On worker wake the exact progress document, frame, extension URL, regular profile, window and tab must match before more work can be dispatched. Missing proof ends the run. Interrupted attempts are never replayed. Full restart recovery, orphan reconciliation and resilience to desktop sleep remain outside Step 8B.
+
+### Permissions
+
+No additional manifest permissions are required. The pilot still uses `storage` and `alarms` plus the original optional supplier hosts, `scripting` and Tecno Garden's `webRequest`. The [Chrome Windows API](https://developer.chrome.com/docs/extensions/reference/api/windows#method-create) supports a normal unfocused window. The [Tabs API](https://developer.chrome.com/docs/extensions/reference/api/tabs#permissions) provides tab creation, selection, movement events and removal without broad browsing access. [Runtime context inspection](https://developer.chrome.com/docs/extensions/reference/api/runtime#method-getContexts) verifies this extension's own document and requires Chrome 116 or later. A stored window ID alone cannot authorize adoption or cleanup. No broad `tabs`, `cookies`, `history`, `webNavigation` or new host grant was added.
+
+### Manual result — 2026-12-29
+
+The operator reported that **Finestra separata** worked for `698369`, `35061504`, `182004340/1`, `182004340/10` and `35061508`. The batch continued successfully after refreshing the app page. The report covered the batch as a whole and did not specify individual suppliers or offer counts.
+
+**Cancellation after partial completion.** The screenshot shows **Finestra separata** and **Batch Chrome annullato** for the same five codes across Tecno Garden, Errezeta Garden and Kramp. Of 15 searches, 7 completed and 8 were cancelled. None were waiting, running, in error or awaiting verification. Completed offers remained available. The operator confirmed that a new batch could start and that the older results were still visible and easy to clear with **Cancella risultati Chrome**.
+
+The screenshot shows a product result above the cancelled batch. A single-code lookup can appear there while the app retains the batch. A new multi-code Chrome batch should replace the previous batch in the same app tab. The screenshot does not establish whether two batches were visible together. Working-tab cleanup and whether any search started after cancellation remain unconfirmed in this manual test.
+
+### Desktop Chrome checklist
+
+Use only authorized supplier accounts. Respect restrictions and stop the affected supplier if challenged. For a fair comparison use the same profile, supplier accounts, codes and order in both modes. Keep Granit and Errezeta Garden unchecked for these two-supplier tests.
+
+1. From the project root run `npm run extension:build`. In `chrome://extensions/` enable developer mode and reload Ricambi Chiari, or load the unpacked folder `/Users/alessandrocarinato/Documents/Projects/price_comparer/extension/.output/chrome-mv3-pilot`. Confirm ID `iecaedgjnjaihdmjignbdnkkbkemnmkd`. Run `npm run dev`, open `http://127.0.0.1:3000` in a regular Chrome window and refresh. Check **Estensione connessa**, **Versione 0.7.1** and **Protocollo 1**.
+2. Sign in to [Tecno Garden](https://www.tecnogarden.com/) and [Kramp](https://www.kramp.com/shop-it/it) in that profile. In the app select **Chrome Extension**, check only **Tecno Garden** and **Kramp**, and use **Abilita** for each site if prompted. Paste these five lines.
+
+```text
+698369
+35061504
+182004340/1
+182004340/10
+35061508
+```
+
+3. **Current-window baseline.** Under **Finestra di ricerca · test**, select **Finestra attuale**. Click **Cerca 5 codici** once. Expect five rows and ten logical tasks. Working tabs should appear in the app window. Leave them inactive. Expand rows as they finish and record statuses and offer counts.
+4. **Separate window and normal work.** With the same codes and suppliers, select **Finestra separata** and click **Cerca 5 codici**. Look for a normal, non-minimized Chrome window with **Ricambi Chiari** and **Ricerca in corso** selected, plus up to two inactive supplier tabs. Record whether your OS kept the original window focused. Continue typing in a personal tab in the main window. No new supplier tabs should appear there. Inspect the progress page without selecting a supplier. Check the two counts, then click **Torna a Ricambi Chiari**. Refresh the original app tab during the run. Verify progress continues with the same ten tasks. After completion the empty execution window should disappear. Compare results with step 3.
+5. **Manual minimisation.** Start another separate-window run and minimise only the execution window using the OS control. Monitor progress in the app for at least one completed task. Restore the window if still present, leaving the progress tab selected. Record any delay, premature focus change, missing commercial field or timeout. This is a desktop experiment. There is no automatic minimised mode.
+6. **Cancellation.** Start another run, wait for several searches to finish while at least one is still running, then use **Annulla batch** on the progress page. Confirm the app shows **Batch Chrome annullato**, completed results remain available and no additional searches start. Verify that the extension closes its working tabs. Refresh the original app tab and confirm that results remain and cancelled tasks stay cancelled. Start a new batch and verify that searches begin. Repeat using **Annulla batch** in the app.
+7. **Window closure.** Start another run and use the OS close control on the execution window only once a cell finishes. Expect **Batch Chrome interrotto**, no recreation and no further dispatch. Check earlier results in the app. Repeat by closing just the progress tab. A released supplier tab may remain. Close it yourself after checking that no further actions occur.
+8. **Personal tabs and takeover.** Start a separate-window run, open a personal tab in that window, note its address and reselect the progress tab. Let the run finish. Only the personal tab should remain in that window. Repeat with cancellation. In a separate run, deliberately select a supplier tab or drag it to the main window. That supplier should stop with **Verifica necessaria**, the moved or selected tab should remain untouched and the other supplier should continue. Use **Cancella risultati Chrome** before switching accounts.
+
+### Verification and remaining limits
+
+Checks used Node 22.12.0, Next.js 16.5.3, WXT 0.21.5 and disposable headless Chromium profiles. The sandbox aborted Chromium on launch. Browser checks ran with permission outside the sandbox using disabled public DNS, synthetic pages and intercepted local APIs. The pilot copy used for window fixtures pregrants the existing optional lookup permissions. The test harness initially blocked the bundled progress script and stylesheet. Its network handler now allows the test extension's own packaged resources. External supplier requests still use fixtures.
+
+| Command | Observed outcome |
+|---|---|
+| `npm run typecheck`, `npm run extension:check`, `npm run lint`, `git diff --check` | Passed. |
+| `npm test`, `npm run extension:test` | 79 passing root tests, including 48 extension tests. The [scheduler fixtures](../tests/extension-batch.test.ts) exercise opt-in validation, older-version gating, cancellation during window creation, failed creation, delayed callbacks, cleanup after collectors finish and rejection of a stale progress document after simulated worker restart. |
+| `NEXT_TELEMETRY_DISABLED=1 npm run build` | Built the static home page and the existing three API routes. |
+| `npm run extension:build`, `npm run extension:build:production` | Passed the ID, permissions and bundle checks for pilot and production. The production manifest still has no external origins or permissions. |
+| `npm run test:search:offline` | Passed the [unified UI fixtures](../scripts/test-unified-search.mjs), including Playwright batch cancellation, AI selection, single Chrome comparison, current-window 30-task baseline, and the [new window cases](../scripts/test-execution-window.mjs). The dedicated window completed five codes across two suppliers, kept the original tab in control after refresh, ran three queues concurrently, displayed expiry, returned to the app, rejected a copied page and supported cancellation from both pages. Closing the window or progress tab, navigating the progress tab away and selecting or moving a working tab were exercised. Personal tabs survived completion and cancellation. An empty execution window closed after cancellation. |
+| `npm run test:search:offline -- --windows-only` | The focused window fixture also passed independently. It uses the two previously built artifacts. |
+| `npm run extension:test:browser`, `npm run test:kramp:offline` | Existing Chrome supplier suites and five offline Playwright Kramp cases passed. |
+
+The browser checks establish tab placement, active-tab state, message boundaries and cleanup in controlled Chromium. They do not establish native foreground behavior on macOS or Windows, speed under minimisation, continued execution through sleep, desktop permission prompts or authenticated commercial parity. The initial setting requests an unfocused normal window. Chrome and the operating system control actual focus. Manually minimising it may affect timing. No automatic minimisation or focus correction runs. A personal or released tab keeps its window open by design.
+
+| Supplier | Implemented | Offline tests | Live authenticated | Repeated reliability | Windows | Limitations |
+|---|---|---|---|---|---|---|
+| Tecno Garden | Both batch modes | Concurrent queues, two-supplier completion and existing single suite | Original five-code test confirmed. Separate-window cancellation retained 3 completed searches, including 1 partial result. The other 2 were cancelled. | Pending | Pending | Compare price basis and background timing. |
+| Errezeta Garden | Both batch modes | Three concurrent queues, expiry on progress page and existing single suite | Original-window results reported. Separate-window cancellation retained 3 completed searches. The other 2 were cancelled. | Pending | Pending | Check commercial fields and expired sessions. |
+| Kramp | Both batch modes | Two-supplier completion, takeover, movement and existing connector suites | Original five-code test confirmed. Separate-window cancellation retained 1 partial result for `698369`. The other 4 searches were cancelled. | Pending | Pending | Check net prices and background timing. |
+| Granit Parts | Supervised foreground single only | Existing foreground suite, comparison and batch rejection | Earlier single-code checks | Pending | Pending | Excluded from both batch modes. |
+
+Desktop checks still open include comparing offers between modes, observing window focus, minimising the window, confirming cancellation from both controls and checking window closure and personal tabs. Phase 8 remains deferred.

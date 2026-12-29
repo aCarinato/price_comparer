@@ -51,6 +51,7 @@ export const SUPPLIERS = {
 
 export const SUPPLIER_IDS = Object.keys(SUPPLIERS) as ResultSupplierId[];
 export const METHOD_IDS = Object.keys(METHODS) as ExecutionMethod[];
+export const WINDOW_VERSION = "0.7.1";
 export const BATCH_VERSION = "0.7.0";
 export type ChromeBatchSupplier = {
   [K in ResultSupplierId]: typeof SUPPLIERS[K]["chromeBatchDelayMs"] extends number ? K : never

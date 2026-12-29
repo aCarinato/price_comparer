@@ -159,3 +159,7 @@
 .batchCode summary [data-state="completed"] { background: #eaf3ec; color: #205639; }
 .batchCode summary [data-state="running"] { background: #e9f2fa; color: #194f73; }
 .batchCode summary [data-state="intervention"], .batchCode summary [data-state="failed"] { background: #fbefdf; color: #874322; }
+
+.executionMode label { display: inline-flex; gap: 7px; align-items: center; margin: 0 22px 6px 0; font-size: 14px; cursor: pointer; }
+.executionMode input { accent-color: #216642; }
+.executionMode p { color: #626e66; font-size: 13px; line-height: 1.55; }
