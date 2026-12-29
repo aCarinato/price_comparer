@@ -70,6 +70,10 @@ export interface LookupRunMetadata {
 export type LookupDiagnosticCode =
   | "auth_state_missing"
   | "session_expired"
+  | "extension_login_required"
+  | "extension_login_form"
+  | "extension_login_link"
+  | "extension_http_401"
   | "access_block_detected"
   | "search_results_confirmed"
   | "search_no_matches_confirmed"

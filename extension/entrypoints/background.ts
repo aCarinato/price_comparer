@@ -1,6 +1,6 @@
 import { browser, type Browser } from "wxt/browser";
 import { defineBackground } from "wxt/utils/define-background";
-import { BATCH_COMMANDS, batchReply, validateBatchRequest } from "../../lib/extension/batch-protocol";
+import { BATCH_COMMANDS, batchReply, unchangedReply, validateBatchRequest } from "../../lib/extension/batch-protocol";
 import { createBatchScheduler } from "../batch/runtime";
 import { accessReply, comparisonLookupId, validateAccessRequest } from "../../lib/extension/access-protocol";
 import type { ResultSupplierId } from "../../lib/suppliers/types";
@@ -91,24 +91,25 @@ export default defineBackground(() => {
       const deny = () => sendResponse(batchReply(request.requestId, version, null, false));
       const tabId = sender.tab?.id;
       const windowId = sender.tab?.windowId;
-      if (!sender.documentId || tabId === undefined || windowId === undefined) {
+      if (!sender.documentId || tabId === undefined || windowId === undefined || sender.tab?.incognito) {
         deny();
         return false;
       }
       // A refreshed document in the same tab can read or stop this batch, never add tasks.
       const owner = { origin, tabId, windowId };
-      if (request.type !== "START_BATCH") {
+      if (request.type !== "START_BATCH" && request.type !== "RESUME_BATCH" && request.type !== "RETRY_LOGIN_TASK") {
         void batches.control(owner, request.batchId, request.type).then(batch => {
           if (batch === undefined) deny();
           else {
             if (request.type === "GET_BATCH_STATUS" && batch) onOwnerPoll(batch.batchId, owner);
-            sendResponse(batchReply(request.requestId, version, batch, true));
+            if (request.type === "GET_BATCH_STATUS" && batch?.revision && request.revision === batch.revision) {
+              sendResponse(unchangedReply(request.requestId, version, batch.batchId, batch.revision));
+            } else sendResponse(batchReply(request.requestId, version, batch, true));
           }
         }, deny);
         return true;
       }
-      if ((request.executionMode === "separate" && sender.tab?.incognito) ||
-          lookupActive || comparison || batches.busy || recentRequests.has(request.requestId)) {
+      if (lookupActive || comparison || batches.busy || recentRequests.has(request.requestId)) {
         deny();
         return false;
       }
@@ -116,7 +117,15 @@ export default defineBackground(() => {
       remember(request.requestId);
       // Preserve Chrome's submit gesture before awaiting worker restoration or storage.
       void requestSupplierAccess({ permissions: ["scripting"] }, 30_000)
-        .then(granted => granted ? batches.start(owner, request.requestId, request) : undefined)
+        .then(granted => {
+          if (!granted) return;
+          if (request.type === "RETRY_LOGIN_TASK") {
+            return batches.retryLogin(owner, request.batchId, request.revision, request.taskId);
+          }
+          return request.type === "RESUME_BATCH"
+            ? batches.resume(owner, request.batchId, request.revision)
+            : batches.start(owner, request.requestId, request);
+        })
         .then(batch => {
           lookupActive = false;
           if (batch) sendResponse(batchReply(request.requestId, version, batch, true));

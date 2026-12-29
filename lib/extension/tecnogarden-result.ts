@@ -8,7 +8,7 @@ type ResultStatus = [SupplierResultStatus, string?, LookupDiagnosticCode?];
 const TERMINAL_STATUSES: Record<Exclude<TecnoGardenLookupStatus, "collected">, ResultStatus> = {
   no_matches: ["no_matches", "Tecno Garden ha confermato che la ricerca non ha risultati."],
   permission_denied: ["configuration_error", "Consenti all’estensione l’accesso a Tecno Garden in Chrome, quindi riprova.", "extension_permission_denied"],
-  login_required: ["login_required", "Accedi a Tecno Garden nel tuo profilo Chrome, quindi riprova."],
+  login_required: ["login_required", "Verifica l’accesso a Tecno Garden nel tuo profilo Chrome, quindi riprova.", "extension_login_required"],
   access_blocked: ["access_blocked", "Tecno Garden ha interrotto l’accesso. Apri il sito per verificare."],
   busy: ["configuration_error", "C’è già una ricerca Tecno Garden in corso in Chrome."],
   tab_closed: ["navigation_error", "La scheda di ricerca è stata chiusa.", "extension_tab_closed"],
@@ -61,6 +61,7 @@ export function tecnoGardenSearchResponse(
   const [status, message, diagnostic] = outcome.status === "collected"
     ? collectedStatus(offers, outcome.candidateCount)
     : TERMINAL_STATUSES[outcome.status];
+  const loginDiagnostic = outcome.loginSignal && `extension_${outcome.loginSignal}` as const;
   return {
     query,
     startedAt,
@@ -72,7 +73,8 @@ export function tecnoGardenSearchResponse(
       offers,
       status,
       message: outcome.tabReleaseReason ? TAB_RELEASE_MESSAGES[outcome.tabReleaseReason] : message,
-      diagnostics: makeLookupDiagnostics(status, [], outcome.candidateCount, diagnostic),
+      diagnostics: makeLookupDiagnostics(status, [], status === "login_required" ? undefined : outcome.candidateCount,
+        loginDiagnostic ?? diagnostic),
       retrievedAt: completedAt,
       run: { method: "chrome_extension", durationMs: outcome.durationMs },
     }],

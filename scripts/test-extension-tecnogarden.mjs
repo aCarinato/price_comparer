@@ -160,6 +160,13 @@ async function browserFixture(extensionPath, testCases, redirect) {
       visited.push(pathname);
       if (pathname === "/") {
         if (scenario === "login") return html(route, '<input name="username">');
+        if (scenario === "login-link") return html(route, '<a href="#">Accedi</a>' + homeFixture("empty"));
+        if (scenario === "unauthorized") return html(route, "<main>Accesso</main>", 401);
+        if (scenario === "delayed-session") return html(route, `
+          <button id="temporary">Accedi</button>
+          <script>setTimeout(() => document.getElementById("temporary").remove(), 1000)</script>
+          ${homeFixture("empty")}`);
+        if (scenario === "challenge") return html(route, '<button>Accedi</button><div class="g-recaptcha">Verifica</div>');
         if (scenario === "restricted") return html(route, "<h1>Accesso negato</h1>", 403);
         if (scenario === "redirected") return route.fulfill({ status: 302, headers: { Location: "https://outside.invalid/" } });
         if (scenario === "activated") return html(route, "<h1>Home Tecno Garden</h1>");
@@ -184,7 +191,7 @@ async function browserFixture(extensionPath, testCases, redirect) {
     });
 
     const page = await context.newPage();
-    for (const [mode, expected, releaseReason] of testCases) {
+    for (const [mode, expected, releaseReason, loginSignal] of testCases) {
       scenario = mode;
       const pagesBefore = new Set(context.pages());
       const visitsBefore = visited.length;
@@ -201,6 +208,8 @@ async function browserFixture(extensionPath, testCases, redirect) {
       const reply = await (await page.waitForFunction(() => window.reply, undefined, { timeout: 35_000 })).jsonValue();
       assert.equal(reply.outcome?.status, expected, JSON.stringify(reply));
       assert.equal(reply.outcome.tabReleaseReason, releaseReason);
+      assert.equal(reply.outcome.loginSignal, loginSignal);
+      if (loginSignal || expected === "access_blocked") assert.equal(filters, filtersBefore);
       for (const existing of pagesBefore) assert.ok(!existing.isClosed(), "existing tabs stay open");
       const lookupTabs = context.pages().filter(open => !pagesBefore.has(open));
       if (releaseReason) {
@@ -212,7 +221,7 @@ async function browserFixture(extensionPath, testCases, redirect) {
         assert.ok(context.pages().every(open => pagesBefore.has(open)), "the owned lookup tab was cleaned up");
       }
       if (automatic) assert.equal(visited.length, visitsBefore, "permission failure makes no supplier request");
-      if (["results", "empty", "stale", "form-redirect", "unmatched-form"].includes(mode)) assert.equal(filters, filtersBefore + 1);
+      if (["results", "empty", "stale", "form-redirect", "unmatched-form", "delayed-session"].includes(mode)) assert.equal(filters, filtersBefore + 1);
       if (mode === "results" || mode === "form-redirect") {
         assert.equal(reply.outcome.candidateCount, 2);
         const [netto, listino] = reply.outcome.products;
@@ -257,7 +266,11 @@ try {
     ["unmatched-form", "tab_released", "unexpected_destination"],
     ["empty", "no_matches"],
     ["stale", "search_unrecognized"],
-    ["login", "login_required"],
+    ["login", "login_required", undefined, "login_form"],
+    ["login-link", "login_required", undefined, "login_link"],
+    ["unauthorized", "login_required", undefined, "http_401"],
+    ["delayed-session", "no_matches"],
+    ["challenge", "access_blocked"],
     ["restricted", "access_blocked"],
     ["redirected", "tab_released", "unexpected_destination"],
     ["activated", "tab_released", "activated"],

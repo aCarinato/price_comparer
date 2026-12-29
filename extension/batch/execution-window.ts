@@ -3,13 +3,17 @@ import { batchCounts, type ChromeBatch } from "../../lib/extension/batch-protoco
 import { SUPPLIERS } from "../../lib/providers/capabilities";
 import type { BatchOwner, BatchScheduler, ExecutionWindow, ExecutionWindows } from "./scheduler";
 
+// Only a top-level bundled page which has run its script can finish binding.
+// The exact tab and context returned by Chrome are still required.
+const initialized = new Set<string>();
 const progressUrl = () => browser.runtime.getURL("/progress.html");
 
 async function progressDocument(windowId: number, tabId: number) {
   const tab = await browser.tabs.get(tabId);
   if (tab.windowId !== windowId || tab.incognito || tab.status !== "complete" || tab.pendingUrl) return;
   const contexts = await browser.runtime.getContexts({ windowIds: [windowId], tabIds: [tabId], frameIds: [0] });
-  return contexts.find(c => !c.incognito && c.documentUrl === progressUrl())?.documentId;
+  return contexts.find(c => !c.incognito && c.contextType === "TAB" && c.documentUrl === progressUrl() &&
+    c.windowId === windowId && c.tabId === tabId && c.frameId === 0)?.documentId;
 }
 
 async function verify(ref: ExecutionWindow) {
@@ -29,16 +33,22 @@ export const executionWindows: ExecutionWindows = {
     // The creation callback can precede the first document commit. Bind only the
     // exact tab returned by create, never a tab discovered by searching other windows.
     const until = Date.now() + 8_000;
+    let firstDocument: string | undefined;
     while (Date.now() < until) {
       const documentId = await progressDocument(windowId, progressTabId);
-      if (documentId) return { windowId, progressTabId, documentId };
+      if (firstDocument && firstDocument !== documentId) return;
+      firstDocument ??= documentId;
+      if (documentId && initialized.delete(documentId)) return { windowId, progressTabId, documentId };
       await new Promise(resolve => setTimeout(resolve, 75));
     }
+    if (firstDocument) await executionWindows.close({ windowId, progressTabId, documentId: firstDocument });
   },
   verify,
   async close(ref) {
     // Removing the last owned tab lets Chrome close an empty window naturally.
-    if (await verify(ref)) await browser.tabs.remove(ref.progressTabId).catch(() => undefined);
+    if (!await verify(ref)) return false;
+    await browser.tabs.remove(ref.progressTabId);
+    return true;
   },
 };
 
@@ -60,10 +70,12 @@ function isProgressSender(sender: Browser.runtime.MessageSender, ref: ExecutionW
 }
 
 export function observeWindow(scheduler: BatchScheduler) {
-  const lost = (tabId?: number, windowId?: number) => {
+  const lost = (tabId?: number, windowId?: number, navigation = false) => {
+    if (!navigation) void scheduler.ownerLost(tabId, windowId).catch(() => scheduler.halt());
     const run = scheduler.dedicatedRun;
     if (run?.execution && (run.execution.progressTabId === tabId || run.execution.windowId === windowId)) {
-      void scheduler.windowLost(run.batch.batchId).catch(() => scheduler.halt());
+      void scheduler.windowLost(run.batch.batchId, navigation ? "progress_lost" : "window_closed", run.execution)
+        .catch(() => scheduler.halt());
     }
   };
   browser.windows.onRemoved.addListener(id => lost(undefined, id));
@@ -71,7 +83,7 @@ export function observeWindow(scheduler: BatchScheduler) {
   browser.tabs.onDetached.addListener(id => lost(id));
   browser.tabs.onReplaced.addListener((_added, removed) => lost(removed));
   browser.tabs.onUpdated.addListener((id, change) => {
-    if (change.status === "loading" || (change.url && change.url !== progressUrl())) lost(id);
+    if (change.status === "loading" || (change.url && change.url !== progressUrl())) lost(id, undefined, true);
   });
 
   // App URLs are private without a broad tabs permission. Only act on a fresh,
@@ -93,6 +105,11 @@ export function observeWindow(scheduler: BatchScheduler) {
 
   browser.runtime.onMessage.addListener((message, sender, respond) => {
     if (message !== "READ_PROGRESS" && message !== "CANCEL_FROM_PROGRESS" && message !== "RETURN_TO_APP") return false;
+    if (message === "READ_PROGRESS" && sender.id === browser.runtime.id && sender.url === progressUrl() &&
+        sender.frameId === 0 && sender.documentId && !sender.tab?.incognito) {
+      if (initialized.size >= 16) initialized.clear();
+      initialized.add(sender.documentId);
+    }
     void scheduler.ready.then(async () => {
       const run = scheduler.dedicatedRun;
       if (!run?.execution || !isProgressSender(sender, run.execution)) return false;
@@ -108,8 +125,11 @@ export function observeWindow(scheduler: BatchScheduler) {
     const request = pending;
     if (!request || request.id !== batchId || Date.now() > request.until) return;
     pending = undefined;
-    void browser.tabs.update(owner.tabId, { active: true }).then(async tab => {
-      if (tab?.windowId !== owner.windowId) return false;
+    void browser.tabs.get(owner.tabId).then(async tab => {
+      if (tab.windowId !== owner.windowId || tab.incognito || tab.status !== "complete" || tab.pendingUrl ||
+          scheduler.dedicatedRun?.batch.batchId !== batchId) return false;
+      const selected = await browser.tabs.update(owner.tabId, { active: true });
+      if (selected?.windowId !== owner.windowId) return false;
       await browser.windows.update(owner.windowId, { focused: true });
       return true;
     }).then(request.resolve, () => request.resolve(false));

@@ -5,6 +5,7 @@ import {
   TECNO_GARDEN_HOST_MATCH,
   isTecnoGardenPriceLabel,
   isTecnoGardenProductSnapshot,
+  type TecnoGardenLoginSignal,
   type TecnoGardenLookupOutcome,
   type TecnoGardenLookupStatus,
   type TecnoGardenProductSnapshot,
@@ -31,6 +32,7 @@ import { OwnedSupplierTab, type OwnedTabTerminal } from "./owned-tab";
 const FILTER_URL = TECNO_GARDEN_BASE_URL + TECNO_GARDEN_FILTER_PATH;
 const MAX_CANDIDATES = TECNO_GARDEN_MAX_PRODUCTS + 1;
 const NAVIGATION_WAIT_MS = 15_000;
+const LOGIN_CONFIRM_MS = 1_500;
 
 function lookupPath(pathname: string): string {
   return pathname === `${TECNO_GARDEN_CATALOGUE_PATH}/` ? TECNO_GARDEN_CATALOGUE_PATH : pathname;
@@ -41,7 +43,7 @@ export function tecnoGardenPermissions() {
 }
 
 class LookupStopped extends Error {
-  constructor(readonly status: TecnoGardenLookupStatus) {
+  constructor(readonly status: TecnoGardenLookupStatus, readonly loginSignal?: TecnoGardenLoginSignal) {
     super(status);
   }
 }
@@ -109,13 +111,14 @@ export async function collectTecnoGarden(
   let tabReleaseReason: TecnoGardenTabReleaseReason | undefined;
   const products: TecnoGardenProductSnapshot[] = [];
 
-  function outcome(status: TecnoGardenLookupStatus): TecnoGardenLookupOutcome {
+  function outcome(status: TecnoGardenLookupStatus, loginSignal?: TecnoGardenLoginSignal): TecnoGardenLookupOutcome {
     return {
       status,
       products: status === "collected" ? products : [],
       candidateCount,
       durationMs: Date.now() - startedAt,
       ...(status === "tab_released" && tabReleaseReason && { tabReleaseReason }),
+      ...(status === "login_required" && loginSignal && { loginSignal }),
     };
   }
 
@@ -181,7 +184,7 @@ export async function collectTecnoGarden(
     if (sameSite && isAccessBlock(details.statusCode)) {
       stop("access_blocked");
     } else if (sameSite && details.statusCode === 401) {
-      stop("login_required");
+      controller.abort(new LookupStopped("login_required", "http_401"));
     } else if (matchedFilter) {
       const expectedResponse = !matchedFilter.navigation || (details.method === "GET" && isCatalogueLocation(details.url));
       if (expectedResponse && !details.fromCache &&
@@ -213,7 +216,7 @@ export async function collectTecnoGarden(
     return tab;
   }
 
-  async function runDom(id: number, pathname: string, action: TecnoGardenDomAction, documentId?: string) {
+  async function injectDom(id: number, pathname: string, action: TecnoGardenDomAction, documentId?: string) {
     const response = await bounded(() => browser.scripting.executeScript({
       target: documentId ? { tabId: id, documentIds: [documentId] } : { tabId: id, frameIds: [0] },
       func: tecnoGardenDom,
@@ -236,7 +239,20 @@ export async function collectTecnoGarden(
     if (response.length !== 1 || shot?.frameId !== 0 || !shot.documentId ||
         (documentId && shot.documentId !== documentId)) return undefined;
     if (shot.result?.kind === "restricted") throw new LookupStopped("access_blocked");
-    if (shot.result?.kind === "login_required") throw new LookupStopped("login_required");
+    return shot;
+  }
+
+  async function runDom(id: number, pathname: string, action: TecnoGardenDomAction, documentId?: string) {
+    let shot = await injectDom(id, pathname, action, documentId);
+    // Login controls can flash while the portal restores a session. Only this
+    // pre-action result permits another check, always on the same owned document.
+    const until = Date.now() + LOGIN_CONFIRM_MS;
+    while (shot?.result?.kind === "login_required") {
+      if (Date.now() >= until) throw new LookupStopped("login_required", shot.result.signal);
+      await bounded(() => pause(200));
+      await currentTab(id);
+      shot = await injectDom(id, pathname, action, shot.documentId);
+    }
     return shot;
   }
 
@@ -359,7 +375,7 @@ export async function collectTecnoGarden(
     return outcome("collected");
   } catch (error) {
     const reason = signal.aborted ? signal.reason : error;
-    if (reason instanceof LookupStopped) return outcome(reason.status);
+    if (reason instanceof LookupStopped) return outcome(reason.status, reason.loginSignal);
     return outcome("navigation_error");
   } finally {
     cancellation?.removeEventListener("abort", cancel);

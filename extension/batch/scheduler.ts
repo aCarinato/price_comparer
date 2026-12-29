@@ -1,7 +1,9 @@
 import {
-  batchSelection, batchTasks, MAX_ACTIVE_SUPPLIERS, MAX_BATCH_BYTES, readBatch, readTaskReply, taskResultState, unfinished,
-  type BatchSelection, type BatchTask, type ChromeBatch,
+  batchSelection, batchTasks, MAX_ACTIVE_SUPPLIERS, MAX_BATCH_BYTES, RUN_LIMIT_MS, readBatch, readTaskReply,
+  retryableLogins, taskRequestId, taskResultState, unfinished,
+  type BatchSelection, type BatchTask, type ChromeBatch, type PilotLimit,
 } from "../../lib/extension/batch-protocol";
+import { EXTENSION_ALLOWED_APP_ORIGINS } from "../../lib/extension/config";
 import { isRequestId, serializedByteLength } from "../../lib/extension/protocol";
 import { SUPPLIERS, type ChromeBatchSupplier } from "../../lib/providers/capabilities";
 
@@ -19,10 +21,13 @@ export interface ExecutionWindow {
 export interface ExecutionWindows {
   open(): Promise<ExecutionWindow | undefined>;
   verify(window: ExecutionWindow): Promise<boolean>;
-  close(window: ExecutionWindow): Promise<void>;
+  close(window: ExecutionWindow): Promise<boolean | void>;
 }
 
 export interface StoredRun {
+  writeFailed?: true;
+  // Keep the previous finish time for pacing until a replacement is claimed.
+  retryFinishedAt?: number;
   execution?: ExecutionWindow;
   owner: BatchOwner;
   batch: ChromeBatch;
@@ -31,6 +36,8 @@ export interface StoredRun {
 interface SchedulerOptions {
   version: string;
   windows?: ExecutionWindows;
+  ownerPresent?(owner: BatchOwner): Promise<boolean>;
+  cleanupUnverified?(signal: AbortSignal): boolean;
   changed?(): void;
   load(): Promise<StoredRun | undefined>;
   used(requestId: string): Promise<boolean>;
@@ -40,30 +47,59 @@ interface SchedulerOptions {
   now(): number;
   concurrency?: number;
   delayMs?(supplier: ChromeBatchSupplier): number;
+  limit?: PilotLimit;
+  openTimeoutMs?: number;
 }
 
-const RUN_LIMIT_MS = 30 * 60_000;
+export const RETENTION_MS = 2 * 60 * 60_000;
+const RESERVE_BYTES = 8192; // terminal timestamps, state changes and diagnostics for up to 120 cells
 
-function stopRemaining(batch: ChromeBatch, time: number, state: "failed" | "cancelled"): ChromeBatch {
-  return { ...batch, tasks: batch.tasks.map(task => unfinished(task) ? { ...task, state, finishedAt: time } : task) };
+function sameOwner(a: BatchOwner, b: BatchOwner) {
+  return a.tabId === b.tabId && a.windowId === b.windowId && a.origin === b.origin;
+}
+
+// A persisted claim spends the attempt, even if the worker died before navigation.
+function interrupt(batch: ChromeBatch, time: number, reason?: ChromeBatch["interruption"]): ChromeBatch {
+  const affected = new Set(batch.tasks.filter(t => t.state === "running").map(t => t.supplier));
+  const tasks = batch.tasks.map((t): BatchTask => {
+    if (t.state === "running") return { ...t, state: "interrupted", finishedAt: time };
+    if (t.state === "pending" && (reason || affected.has(t.supplier))) {
+      // An interrupted manual retry must never become part of a bulk resume.
+      if (t.retryRevision) return { ...t, state: "failed", finishedAt: time };
+      return { ...t, state: "suspended", finishedAt: time };
+    }
+    return t;
+  });
+  return { ...batch, tasks, ...(reason && { interruption: reason }) };
+}
+
+async function bounded<T>(operation: Promise<T>, timeout: number, fallback: T): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([operation.catch(() => fallback),
+      new Promise<T>(resolve => { timer = setTimeout(() => resolve(fallback), timeout); })]);
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 // Only state transitions are serialized. Supplier I/O always runs outside this chain.
 export class BatchScheduler {
   private current?: StoredRun;
-  private opening = false;
+  private opening?: symbol;
   private retiring?: ExecutionWindow;
+  private stopping?: string;
   private readonly controllers = new Map<string, AbortController>();
   private transitions: Promise<void>;
   readonly ready: Promise<void>;
 
   constructor(private readonly options: SchedulerOptions) {
-    this.ready = this.restore();
+    this.ready = this.restore().catch(() => this.halt());
     this.transitions = this.ready;
   }
 
   get busy() {
-    return this.opening || Boolean(this.retiring) || this.controllers.size > 0 || Boolean(this.current?.batch.tasks.some(unfinished));
+    return Boolean(this.opening || this.retiring || this.controllers.size || this.current?.batch.tasks.some(unfinished));
   }
 
   private serialize<T>(operation: () => Promise<T>): Promise<T> {
@@ -72,7 +108,6 @@ export class BatchScheduler {
     return next;
   }
 
-  // Only the extension runtime can use this binding. No window identity goes to the web app.
   get dedicatedRun() {
     return this.current?.execution ? this.current : undefined;
   }
@@ -82,100 +117,180 @@ export class BatchScheduler {
       this.retiring = run.execution;
       run = { owner: run.owner, batch: run.batch };
     }
-    await this.options.save(run, requestId);
+    if (run) run.batch.revision = (run.batch.revision ?? 0) + 1;
+    try {
+      await this.options.save(run, requestId);
+    } catch (error) {
+      // No action follows a failed write. Keep even a just-completed reply for
+      // the owner and make one best-effort save of a non-dispatchable snapshot.
+      if (!requestId) {
+        if (run) this.current = run;
+        await this.halt();
+      }
+      throw error;
+    }
     this.current = run;
     if (run?.batch.executionMode === "separate") this.options.changed?.();
     await this.cleanup();
   }
 
+  private async close(ref: ExecutionWindow) {
+    return bounded(Promise.resolve().then(() => this.options.windows?.close(ref)), 2500, false);
+  }
+
   private async cleanup() {
     // Removing the selected progress page too soon could activate a working tab.
     if (!this.retiring || this.controllers.size) return;
-    try {
-      await this.options.windows?.close(this.retiring);
-    } finally {
-      this.retiring = undefined;
+    const verified = await this.close(this.retiring);
+    this.retiring = undefined;
+    if (verified === false && this.current && !this.current.batch.cleanupUnverified) {
+      const { batch } = this.current;
+      await this.commit({ ...this.current, batch: { ...batch, cleanupUnverified: true } });
     }
   }
 
-  private async stop(run: StoredRun, state: "failed" | "cancelled", reason?: ChromeBatch["interruption"]) {
-    const batch = stopRemaining(run.batch, this.options.now(), state);
-    if (reason) batch.interruption = reason;
+  private abort() {
     this.options.schedule(undefined);
     for (const controller of this.controllers.values()) controller.abort();
-    // An interrupted window is no longer ours to clean up. Ordinary cancellation
-    // keeps the binding until the last connector has released its resources.
-    await this.commit(reason ? { owner: run.owner, batch } : { ...run, batch });
-    return batch;
   }
 
-  windowLost(batchId: string) {
+  private async stop(run: StoredRun, reason?: ChromeBatch["interruption"]) {
+    this.abort();
+    const now = this.options.now();
+    const batch = reason ? interrupt(run.batch, now, reason) : {
+      ...run.batch, tasks: run.batch.tasks.map((t): BatchTask =>
+        unfinished(t) || t.state === "suspended" ? { ...t, state: "cancelled", finishedAt: now } : t),
+    };
+    const lost = reason === "window_closed" || reason === "progress_lost" || reason === "window_unavailable";
+    if (lost) batch.cleanupUnverified = true;
+    try {
+      await this.commit(lost ? { owner: run.owner, batch } : { ...run, batch });
+    } catch (error) {
+      // Return the explicit storage diagnostic, never an apparent loss of ownership.
+      if (this.current?.batch.interruption !== "storage_error") throw error;
+    } finally {
+      this.stopping = undefined;
+    }
+    return this.current!.batch;
+  }
+
+  windowLost(batchId: string, reason: "window_closed" | "progress_lost" = "window_closed", ref?: ExecutionWindow) {
+    const active = this.dedicatedRun;
+    if (active?.batch.batchId === batchId && (!ref || active.execution?.documentId === ref.documentId)) {
+      this.stopping = batchId;
+    }
     return this.serialize(async () => {
       const run = this.dedicatedRun;
-      if (run?.batch.batchId === batchId) await this.stop(run, "cancelled", "window_closed");
+      if (run?.batch.batchId === batchId && (!ref || ref.documentId === run.execution?.documentId)) {
+        await this.stop(run, reason);
+      } else if (this.stopping === batchId) {
+        this.stopping = undefined;
+      }
     });
   }
 
-  private openWindow(batchId: string, windows: ExecutionWindows) {
-    // Do not block cancellation on windows.create or wait for the UI to poll.
-    this.opening = true;
-    void windows.open().catch(() => undefined).then(execution => this.serialize(async () => {
-      this.opening = false;
+  // There is no authenticated app identity that can safely transfer a grant.
+  // Destroy inaccessible data, even when the owner closed after completion.
+  ownerLost(tabId?: number, windowId?: number) {
+    const active = this.current;
+    if (active && (active.owner.tabId === tabId || active.owner.windowId === windowId)) this.stopping = active.batch.batchId;
+    return this.serialize(async () => {
       const run = this.current;
+      if (run && (run.owner.tabId === tabId || run.owner.windowId === windowId)) await this.discard(run);
+    });
+  }
+
+  private async discard(run: StoredRun) {
+    this.abort();
+    this.retiring ??= run.execution;
+    this.current = undefined;
+    this.stopping = undefined;
+    await this.commit();
+  }
+
+  private async reconcileOwner(run: StoredRun) {
+    if (this.options.now() - run.batch.startedAt >= RETENTION_MS ||
+        (this.options.ownerPresent && !await this.options.ownerPresent(run.owner))) {
+      await this.discard(run);
+      return false;
+    }
+    return true;
+  }
+
+  private openWindow(batchId: string, windows: ExecutionWindows) {
+    const token = this.opening = Symbol();
+    const open = Promise.resolve().then(() => windows.open());
+    // A Chrome callback can arrive after timeout, cancellation or another run.
+    void bounded(open, this.options.openTimeoutMs ?? 15_000, undefined).then(execution => this.serialize(async () => {
+      if (this.opening !== token) {
+        if (execution) await this.close(execution);
+        return;
+      }
+      this.opening = undefined;
+      const run = this.current;
+      if (!execution) {
+        void open.then(late => late && this.close(late), () => undefined);
+      }
       if (run?.batch.batchId !== batchId || !run.batch.tasks.some(unfinished)) {
-        this.retiring = execution;
-        await this.cleanup();
+        if (execution) await this.close(execution);
         return;
       }
       if (!execution) {
-        await this.stop(run, "failed", "window_unavailable");
+        await this.stop(run, "window_unavailable");
         return;
       }
-      await this.commit({ ...run, execution });
+      await this.commit({ ...run, execution, batch: { ...run.batch } });
       this.options.schedule(0);
     })).catch(() => this.halt());
+  }
+
+  private async verify(ref: ExecutionWindow) {
+    const windows = this.options.windows;
+    return !!windows && bounded(Promise.resolve().then(() => windows.verify(ref)), 3000, false);
   }
 
   private async restore() {
     const run = await this.options.load();
     if (!run) return;
-    if (!readBatch(run.batch, this.options.version)) {
+    if (!readBatch(run.batch, this.options.version, this.options.limit) || !run.owner ||
+        !EXTENSION_ALLOWED_APP_ORIGINS.includes(run.owner.origin) || !Number.isInteger(run.owner.tabId) || !Number.isInteger(run.owner.windowId)) {
       await this.commit();
       return;
     }
-    this.current = run;
     if (run.batch.executionMode !== "separate") delete run.execution;
-    if (run.batch.executionMode === "separate" && run.batch.tasks.some(unfinished)) {
-      if (!run.execution || !await this.options.windows?.verify(run.execution)) {
-        await this.stop(run, "failed", "window_unavailable");
-        return;
-      }
+    this.current = run;
+    if (!await this.reconcileOwner(run) || !run.batch.tasks.some(unfinished)) return;
+    if (run.writeFailed) {
+      await this.halt();
+      return;
     }
-    // Once claimed, an attempt is spent. A new worker cannot prove ownership of
-    // an old tab. Stop that supplier without touching any tab or replaying a task.
-    const interrupted = new Set(run.batch.tasks.filter(t => t.state === "running").map(t => t.supplier));
-    if (interrupted.size) {
-      const tasks = run.batch.tasks.map((t): BatchTask => unfinished(t) && interrupted.has(t.supplier)
-        ? { ...t, state: "failed", finishedAt: this.options.now() } : t);
-      await this.commit({ ...run, batch: { ...run.batch, tasks } });
+    if (run.batch.executionMode === "separate" && (!run.execution || !await this.verify(run.execution))) {
+      await this.stop(run, "window_unavailable");
+      return;
+    }
+    if (run.batch.tasks.some(t => t.state === "running")) {
+      const batch = interrupt(run.batch, this.options.now());
+      // A restarted worker cannot prove ownership of the old supplier tabs.
+      batch.cleanupUnverified = true;
+      await this.commit({ ...run, batch });
     }
     if (this.busy) this.options.schedule(0);
   }
 
   start(owner: BatchOwner, requestId: string, selection: BatchSelection) {
     return this.serialize(async () => {
-      const grant = batchSelection(selection.partNumbers, selection.suppliers);
+      const grant = batchSelection(selection.partNumbers, selection.suppliers, this.options.limit);
       if (!grant || !isRequestId(requestId) || this.busy || await this.options.used(requestId)) return;
+      if (this.options.ownerPresent && !await this.options.ownerPresent(owner)) return;
       if (selection.executionMode === "separate") {
         if (!this.options.windows) return;
         grant.executionMode = "separate";
       }
       const batchId = crypto.randomUUID();
-      const batch = {
+      const batch: ChromeBatch = {
         batchId, ...grant,
         startedAt: this.options.now(), tasks: batchTasks(batchId, grant),
       };
-      // Persist the replay marker and the exact grant together, before dispatch.
       await this.commit({ owner, batch }, requestId);
       if (grant.executionMode && this.options.windows) this.openWindow(batchId, this.options.windows);
       else this.options.schedule(0);
@@ -183,17 +298,63 @@ export class BatchScheduler {
     });
   }
 
-  control(owner: BatchOwner, batchId: string, command: "GET_BATCH_STATUS" | "CANCEL_BATCH" | "CLEAR_BATCH") {
+  resume(owner: BatchOwner, batchId: string, revision: number) {
+    return this.recover(owner, batchId, revision);
+  }
+
+  retryLogin(owner: BatchOwner, batchId: string, revision: number, taskId: string) {
+    if (!isRequestId(taskId)) return Promise.resolve(undefined);
+    return this.recover(owner, batchId, revision, taskId);
+  }
+
+  private recover(owner: BatchOwner, batchId: string, revision: number, retryId?: string) {
     return this.serialize(async () => {
       const run = this.current;
-      if (!run || run.batch.batchId !== batchId || run.owner.tabId !== owner.tabId || run.owner.origin !== owner.origin) return;
+      if (!run || !sameOwner(run.owner, owner) || run.batch.batchId !== batchId || run.batch.revision !== revision ||
+          this.busy || !await this.reconcileOwner(run) || this.options.now() - run.batch.startedAt >= RUN_LIMIT_MS ||
+          run.batch.interruption === "storage_error" || run.batch.interruption === "expired") return;
+      if (run.batch.executionMode && !this.options.windows) return;
+      let tasks: BatchTask[];
+      let retryFinishedAt: number | undefined;
+      if (retryId) {
+        const view = readBatch(run.batch, this.options.version, this.options.limit);
+        const target = view && retryableLogins(view).find(t => t.id === retryId);
+        if (!target || target.finishedAt === null) return;
+        retryFinishedAt = target.finishedAt;
+        // Derive the supplier and reference exclusively from the saved grant.
+        tasks = run.batch.tasks.map(t => t.id !== retryId ? t : {
+          ...t, retryRevision: revision + 1, state: "pending", startedAt: null, finishedAt: null, reply: null,
+        });
+      } else {
+        if (!run.batch.tasks.some(t => t.state === "suspended")) return;
+        tasks = run.batch.tasks.map(t => t.state === "suspended" && t.startedAt === null
+          ? { ...t, state: "pending", finishedAt: null } : t);
+      }
+      const batch = { ...run.batch, tasks };
+      delete batch.interruption;
+      await this.commit({ ...run, batch, retryFinishedAt });
+      if (batch.executionMode && this.options.windows) this.openWindow(batchId, this.options.windows);
+      else this.options.schedule(0);
+      return batch;
+    });
+  }
+
+  control(owner: BatchOwner, batchId: string, command: "GET_BATCH_STATUS" | "CANCEL_BATCH" | "CLEAR_BATCH") {
+    // A verified stop can arrive while a claim is being saved. Fence dispatch
+    // immediately, then serialize the terminal transition with that write.
+    const active = this.current;
+    if (command === "CANCEL_BATCH" && active?.batch.batchId === batchId &&
+        sameOwner(active.owner, owner) && active.batch.tasks.some(unfinished)) this.stopping = batchId;
+    return this.serialize(async () => {
+      const run = this.current;
+      if (!run || run.batch.batchId !== batchId || !sameOwner(run.owner, owner)) return;
       if (command === "CLEAR_BATCH") {
         if (run.batch.tasks.some(unfinished)) return;
         await this.commit();
         return null;
       }
-      if (command === "CANCEL_BATCH" && run.batch.tasks.some(unfinished)) {
-        return this.stop(run, "cancelled");
+      if (command === "CANCEL_BATCH" && run.batch.tasks.some(t => unfinished(t) || t.state === "suspended")) {
+        return this.stop(run);
       }
       return run.batch;
     });
@@ -202,16 +363,16 @@ export class BatchScheduler {
   wake() {
     return this.serialize(async () => {
       const run = this.current;
-      if (!run || !run.batch.tasks.some(unfinished)) return;
+      if (!run || !await this.reconcileOwner(run) || !run.batch.tasks.some(unfinished)) return;
       const now = this.options.now();
       if (now - run.batch.startedAt >= RUN_LIMIT_MS) {
-        await this.stop(run, "failed");
+        await this.stop(run, "expired");
         return;
       }
       if (run.batch.executionMode === "separate") {
         if (this.opening) return;
-        if (!run.execution || !await this.options.windows?.verify(run.execution)) {
-          await this.stop(run, "cancelled", "window_closed");
+        if (!run.execution || !await this.verify(run.execution)) {
+          await this.stop(run, "progress_lost");
           return;
         }
       }
@@ -224,9 +385,10 @@ export class BatchScheduler {
         if (queue.some(t => t.state === "running")) continue;
         const task = queue.find(t => t.state === "pending");
         if (!task) continue;
-        const last = queue.findLast(t => t.finishedAt !== null)?.finishedAt;
+        // A retry can replace the most recent task, regardless of its row.
+        const last = Math.max(run.retryFinishedAt ?? -Infinity, ...queue.map(t => t.finishedAt ?? -Infinity));
         const pace = this.options.delayMs?.(supplier) ?? SUPPLIERS[supplier].chromeBatchDelayMs;
-        if (last != null && last + pace > now) {
+        if (last + pace > now) {
           nextDelay = Math.min(nextDelay ?? Infinity, last + pace - now);
           continue;
         }
@@ -234,7 +396,8 @@ export class BatchScheduler {
       }
       if (claims.length) {
         const tasks = run.batch.tasks.map(task => claims.find(c => c.id === task.id) ?? task);
-        await this.commit({ ...run, batch: { ...run.batch, tasks } });
+        await this.commit({ ...run, retryFinishedAt: undefined, batch: { ...run.batch, tasks } });
+        if (this.stopping === run.batch.batchId) return;
         for (const claim of claims) this.launch(run, claim);
       }
       this.options.schedule(nextDelay);
@@ -245,43 +408,64 @@ export class BatchScheduler {
     const controller = new AbortController();
     this.controllers.set(task.id, controller);
     const lookup = async () => this.options.lookup(task, run.execution?.windowId ?? run.owner.windowId, controller.signal);
-    void lookup().catch(() => null).then(reply => this.serialize(async () => {
+    // Allow normal collector cleanup first. A hung browser API must not hold
+    // the whole scheduler forever after an abort.
+    let timeout: ReturnType<typeof setTimeout> | undefined;
+    let timedOut = false;
+    const aborted = new Promise<null>(resolve => controller.signal.addEventListener("abort", () => {
+      timeout = setTimeout(() => { timedOut = true; resolve(null); }, 3000);
+    }, { once: true }));
+    void Promise.race([lookup().catch(() => null), aborted]).then(reply => this.serialize(async () => {
+      clearTimeout(timeout);
       this.controllers.delete(task.id);
       const current = this.current;
-      if (controller.signal.aborted || current?.batch.batchId !== run.batch.batchId ||
-          !current.batch.tasks.some(t => t.id === task.id && t.state === "running")) return this.cleanup();
+      if (current?.batch.batchId !== run.batch.batchId) return this.cleanup();
+      const unverified = timedOut || this.options.cleanupUnverified?.(controller.signal);
+      if (controller.signal.aborted || !current.batch.tasks.some(t => taskRequestId(t) === taskRequestId(task) && t.state === "running")) {
+        if (unverified && !current.batch.cleanupUnverified) {
+          await this.commit({ ...current, batch: { ...current.batch, cleanupUnverified: true } });
+        }
+        return this.cleanup();
+      }
       const finishedAt = this.options.now();
       const finished: BatchTask = { ...task, finishedAt, reply, state: "failed" };
       const result = readTaskReply(finished, this.options.version);
       if (result) finished.state = taskResultState(result);
       else finished.reply = null;
 
+      // There is no verified cross-login account ID. Never append prices
+      // across an observed login boundary for a supplier with prior offers.
+      const canLogin = result?.status === "login_required" && !current.batch.tasks.some(t =>
+        t.supplier === task.supplier && t.state === "completed" && readTaskReply(t, this.options.version)?.offers.length);
       const tasks = current.batch.tasks.map((t): BatchTask => {
         if (t.id === task.id) return finished;
-        if (finished.state === "intervention" && t.supplier === task.supplier && t.state === "pending") {
-          return { ...t, state: "intervention", finishedAt };
+        if (finished.state === "intervention" && t.supplier === task.supplier &&
+            (t.state === "pending" || (t.state === "suspended" && !canLogin))) {
+          return { ...t, state: canLogin ? "suspended" : "intervention", finishedAt };
         }
         return t;
       });
       const batch = { ...current.batch, tasks };
-      // Leave space for later terminal states even with unusually large products.
-      if ((serializedByteLength(batch) ?? Infinity) > MAX_BATCH_BYTES - 8192) {
+      if (unverified) batch.cleanupUnverified = true;
+      if ((serializedByteLength(batch) ?? Infinity) > MAX_BATCH_BYTES - RESERVE_BYTES) {
         finished.reply = null;
-        finished.state = "failed";
+        finished.state = "storage_limit";
       }
       await this.commit({ ...current, batch });
       this.options.schedule(tasks.some(unfinished) ? 0 : undefined);
     })).catch(() => this.halt());
   }
 
-  // A persistence error must never cause a new attempt on the same worker.
-  halt() {
-    this.options.schedule(undefined);
-    for (const controller of this.controllers.values()) controller.abort();
-    if (this.current) {
-      this.retiring ??= this.current.execution;
-      this.current = { owner: this.current.owner, batch: stopRemaining(this.current.batch, this.options.now(), "failed") };
-      void this.cleanup();
-    }
+  async halt() {
+    this.abort();
+    const run = this.current;
+    if (!run || run.batch.interruption === "storage_error") return;
+    this.stopping = undefined;
+    this.retiring ??= run.execution;
+    const batch = interrupt(run.batch, this.options.now(), "storage_error");
+    batch.revision = (batch.revision ?? 0) + 1;
+    this.current = { owner: run.owner, batch };
+    await this.options.save(this.current).catch(() => undefined);
+    await this.cleanup().catch(() => undefined);
   }
 }

@@ -25,7 +25,7 @@ import { errezetaSearchResponse } from "./errezeta-result";
 import { KRAMP_REPLY_TIMEOUT_MS, isKrampPartNumber, krampLookupRequest, validateKrampLookupReply } from "./kramp-protocol";
 import { krampSearchResponse } from "./kramp-result";
 import type { DisplaySupplierLookupResult, ResultSupplierId, SearchResponse } from "../suppliers/types";
-import { atLeastVersion, BATCH_VERSION, COMPARISON_VERSION, SUPPLIERS, supplierAvailability } from "../providers/capabilities";
+import { atLeastVersion, BATCH_VERSION, COMPARISON_VERSION, LOGIN_RETRY_VERSION, SUPPLIERS, supplierAvailability } from "../providers/capabilities";
 import { batchRequest, validateBatchReply, type BatchOperation, type ChromeBatchView } from "./batch-protocol";
 import { accessRequest, comparisonLookupId, validateAccessReply, type AccessOperation } from "./access-protocol";
 
@@ -127,24 +127,30 @@ export async function authorizeComparison(partNumber: string, suppliers: ResultS
 
 export class BatchUnavailableError extends Error {
   constructor() {
-    super("Batch non disponibile in questa scheda Chrome.");
+    super("Batch non disponibile in questa scheda Chrome. Dopo il riavvio di Chrome o dell’estensione avvia una nuova ricerca.");
   }
 }
 
 export async function chromeBatch(operation: BatchOperation & { type: "CLEAR_BATCH" }, version: string): Promise<true>;
+export async function chromeBatch(operation: BatchOperation & { type: "GET_BATCH_STATUS"; revision: number }, version: string): Promise<ChromeBatchView | null>;
 export async function chromeBatch(operation: BatchOperation, version: string): Promise<ChromeBatchView>;
-export async function chromeBatch(operation: BatchOperation, version: string): Promise<ChromeBatchView | true> {
+export async function chromeBatch(operation: BatchOperation, version: string): Promise<ChromeBatchView | true | null> {
   if (!atLeastVersion(version, BATCH_VERSION)) throw new Error(`Aggiorna l’estensione alla versione ${BATCH_VERSION}.`);
+  if (operation.type === "RETRY_LOGIN_TASK" && !atLeastVersion(version, LOGIN_RETRY_VERSION)) {
+    throw new Error(`Per riprovare una ricerca aggiorna l’estensione alla versione ${LOGIN_RETRY_VERSION}.`);
+  }
   const runtime = installedRuntime();
   if (!runtime) throw new ChromeRequestError("extension_unavailable", UNAVAILABLE_MESSAGE);
   const requestId = newRequestId();
-  const start = operation.type === "START_BATCH";
+  const start = operation.type === "START_BATCH" || operation.type === "RESUME_BATCH" || operation.type === "RETRY_LOGIN_TASK";
   const reply = await sendToChrome(runtime, batchRequest(operation, requestId), start ? 35_000 : 5_000,
     "L’estensione non ha risposto in tempo. Verifica lo stato del batch.");
   const result = validateBatchReply(reply, operation, requestId, version);
   if (result === undefined) throw invalidReply();
   if (result === false) {
     if (!start) throw new BatchUnavailableError();
+    if (operation.type === "RETRY_LOGIN_TASK") throw new Error("Impossibile riprovare. Ricarica la scheda originale e controlla lo stato del batch e i permessi.");
+    if (operation.type === "RESUME_BATCH") throw new Error("Ripresa non disponibile. Ricarica la scheda originale e verifica lo stato e i permessi.");
     throw new Error("Batch non autorizzato. Verifica i permessi e che Chrome non stia già effettuando una ricerca.");
   }
   return result;

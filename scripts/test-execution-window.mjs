@@ -88,7 +88,7 @@ export async function testExecutionWindow({ page, context, codes, requests, hold
     await input.fill(codes.slice(0, 3).join("\n"));
     expire(true);
     const expired = await start();
-    await expired.progress.locator("#suppliers .warning").filter({ hasText: "Da verificare 2" }).waitFor({ timeout: 15000 });
+    await expired.progress.locator("#suppliers .warning").filter({ hasText: "Da verificare 1 · Sospese 1" }).waitFor({ timeout: 15000 });
     await expired.progress.locator("#cancel").click();
     await ended("Batch Chrome annullato");
     expire(false);
@@ -127,6 +127,40 @@ export async function testExecutionWindow({ page, context, codes, requests, hold
     assert.ok((await snapshot()).tabs.some(t => t.id === navigated.progressTabId));
     await closeTab(navigated.progressTabId);
     console.log("PASS navigation away from the progress page releases the tab");
+
+    const reloaded = await start();
+    await working();
+    const seen = requests.kramp.length;
+    const original = (await snapshot()).run.batch;
+    await reloaded.progress.reload();
+    await page.getByText("Batch Chrome interrotto", { exact: true }).waitFor();
+    assert.equal(await reloaded.progress.evaluate(() => chrome.runtime.sendMessage("READ_PROGRESS")), false);
+    assert.equal(await reloaded.progress.evaluate(() => chrome.runtime.sendMessage("CANCEL_FROM_PROGRESS")), false);
+    const stopped = (await snapshot()).run.batch;
+    assert.equal(stopped.interruption, "progress_lost");
+    assert.deepEqual(stopped.tasks.map(t => t.state), ["interrupted", "suspended", "suspended"]);
+    await closeTab(reloaded.progressTabId);
+    await page.reload();
+    const resume = page.getByRole("button", { name: "Riprendi ricerca" });
+    await resume.waitFor();
+    assert.ok(await resume.isDisabled());
+    await page.getByRole("checkbox", { name: /Ho verificato/ }).check();
+    hold(false);
+    await resume.click();
+    await page.getByText("Batch Chrome in corso", { exact: true }).waitFor();
+    const resumed = await ended("Batch Chrome interrotto");
+    assert.equal(resumed.batchId, original.batchId);
+    assert.deepEqual(resumed.tasks.map(t => t.state), ["interrupted", "completed", "completed"]);
+    assert.deepEqual(requests.kramp.slice(seen), codes.slice(1, 3));
+    hold(true);
+    console.log("PASS progress reload releases the document, app refresh and explicit resume skip the interrupted code");
+
+    const closedSupplier = await start();
+    await closeTab((await working()).id);
+    const released = await ended("Batch Chrome terminato");
+    assert.ok(released.tasks.every(t => t.state === "intervention"));
+    assert.ok(!(await snapshot()).tabs.some(t => t.windowId === closedSupplier.windowId));
+    console.log("PASS unplanned supplier tab closure stops its queue and removes the verified progress tab");
 
     for (const action of ["select", "move"]) {
       const job = await start();
@@ -172,6 +206,25 @@ export async function testExecutionWindow({ page, context, codes, requests, hold
     await ended("Batch Chrome annullato");
     await until(async () => !(await snapshot()).tabs.some(t => t.windowId === final.windowId), "empty window closed after app cancellation");
     console.log("PASS application cancellation closes only the empty working window");
+
+    hold(true);
+    const orphan = await start();
+    await working();
+    const other = await worker.evaluate(async () => chrome.windows.create({ type: "normal", url: "about:blank" }));
+    const previous = (await snapshot()).run.batch.batchId;
+    await worker.evaluate(id => chrome.windows.remove(id), app.windowId);
+    await until(async () => {
+      const { run, tabs } = await snapshot();
+      return !run && !tabs.some(t => t.windowId === orphan.windowId);
+    }, "orphan interrupted and cleared");
+    assert.ok((await snapshot()).tabs.some(t => t.windowId === other.id));
+    const replacement = await context.newPage();
+    await replacement.goto("http://127.0.0.1:3000/");
+    const denied = await replacement.evaluate(({ id, batchId }) => chrome.runtime.sendMessage(id,
+      { protocolVersion: 1, type: "GET_BATCH_STATUS", requestId: crypto.randomUUID(), batchId }),
+      { id: CHROME_EXTENSION_ID, batchId: previous });
+    assert.equal(denied.ok, false);
+    console.log("PASS original window closure clears orphaned run, preserves unrelated window and denies a new app tab");
   } catch (error) {
     const { run, tabs, contexts } = await snapshot();
     console.error({ states: run?.batch.tasks.map(t => t.state), contexts,

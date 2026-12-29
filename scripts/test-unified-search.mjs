@@ -5,7 +5,7 @@ import { join, resolve } from "node:path";
 import { testExecutionWindow } from "./test-execution-window.mjs";
 import { chromium } from "playwright";
 import { CHROME_EXTENSION_ID } from "../lib/extension/config.ts";
-import { WINDOW_VERSION } from "../lib/providers/capabilities.ts";
+import { CHROME_BATCH_LIMIT, LOGIN_RETRY_VERSION } from "../lib/providers/capabilities.ts";
 
 const app = "http://127.0.0.1:3000";
 const query = "00698369";
@@ -43,9 +43,11 @@ async function fixture(extension) {
   const visits = [];
   const searches = [];
   const batches = [];
-  const codes = Array.from({ length: 10 }, (_, index) => "00" + (698369 + index));
+  const codes = extension === "login" ? ["698369", "35061504", "182004340/1", "182004340/10", "35061508"]
+    : Array.from({ length: extension === "large" ? 40 : 10 }, (_, index) => "00" + (698369 + index));
   const requests = { tecnogarden: [], errezeta: [], kramp: [] };
-  const batchFixture = extension === "batch" || extension === "window";
+  const batchFixture = ["batch", "window", "large", "login"].includes(extension);
+  let signedOut = extension === "login";
   let holdKramp = false;
   let expireErrezeta = false;
   let sessions = 0;
@@ -115,6 +117,12 @@ async function fixture(extension) {
         }
       }
       if (batchFixture && origin === "https://www.tecnogarden.com") {
+        if (pathname === "/" && signedOut) return html(route, '<input name="username"><button>Accedi</button>');
+        if (pathname === "/catalogo-articoli/prodotti/fixture/filtro") return html(route, `
+          <main><div><h1 class="titolo-scheda-prodotto">Filtro di prova</h1>
+          <div class="contenitore-prezzi"><div class="primarypriceproduct netprice">12,50 € + IVA</div></div>
+          <div class="fieldlabel">Codice Tecno Garden:</div><div>TK-01</div>
+          <div class="fieldlabel">Codici originali:</div><div>${requests.tecnogarden.at(-1)}</div></div></main>`);
         if (pathname === "/") return html(route, `<a href="#account">Esci</a>
           <form action="/catalogo-articoli"><input placeholder="Cerca prodotto"><button type="submit">Cerca</button></form>
           <div class="ecCatalogComp-cells"></div><script>
@@ -123,7 +131,10 @@ async function fixture(extension) {
             const filter = new URLSearchParams({fulltextdata: document.querySelector("input").value});
             await fetch("/Async/Filter/ExecuteFilter", {method:"POST", body:new URLSearchParams({_filters:filter.toString()})});
             history.pushState({}, "", "/catalogo-articoli");
-            document.querySelector(".ecCatalogComp-cells").innerText = "Nessun Risultato per la ricerca indicata.";
+            const grid = document.querySelector(".ecCatalogComp-cells");
+            if (${extension === "login"} && ["698369", "35061504"].includes(filter.get("fulltextdata"))) {
+              grid.innerHTML = '<div class="ecCatalogComp-cell"><a href="/catalogo-articoli/prodotti/fixture/filtro">Filtro</a></div>';
+            } else grid.innerText = "Nessun Risultato per la ricerca indicata.";
           };</script>`);
         if (pathname === "/Async/Filter/ExecuteFilter" && request.method() === "POST") {
           const fields = new URLSearchParams(request.postData());
@@ -151,7 +162,7 @@ async function fixture(extension) {
         if (origin === "https://www.kramp.com") {
           const signedIn = '<script id="__NEXT_DATA__" type="application/json">{"props":{"pageProps":{"isLoggedIn":true}}}</script>';
           if (pathname === "/shop-it/it") return html(route, signedIn + "<main>Catalogo</main>");
-          const code = pathname.split("/").at(-1);
+          const code = decodeURIComponent(pathname.split("/").at(-1));
           if (batchFixture && pathname.startsWith("/shop-it/it/search/") && codes.includes(code)) {
             requests.kramp.push(code);
             if (holdKramp) return html(route, signedIn + "<main>Attendi</main>");
@@ -229,8 +240,81 @@ async function fixture(extension) {
       assert.equal(searches[1].method, "deterministic");
       assert.equal(await input.inputValue(), query);
       console.log("PASS missing extension, local methods, supplier choices, reference, overlap and batch cancellation");
+    } else if (extension === "large") {
+      await text("Versione " + LOGIN_RETRY_VERSION);
+      await input.fill([...codes, "0041"].join("\n"));
+      assert.ok(await submit.isDisabled());
+      await input.fill([...codes, codes[0]].join("\n"));
+      const button = page.getByRole("button", { name: "Cerca 40 codici" });
+      for (const mode of ["Finestra attuale", "Finestra separata"]) {
+        await page.getByRole("radio", { name: mode }).check();
+        for (const supplier of parts) requests[supplier].length = 0;
+        await button.click();
+        await text("Batch Chrome in corso");
+        await page.locator('details [data-state="completed"]').first().waitFor({ timeout: 30000 });
+        assert.equal(await page.locator("details").count(), 40);
+        await page.reload();
+        await text("Batch Chrome in corso");
+        await page.getByText("120 di 120 ricerche concluse").waitFor({ timeout: 360000 });
+        assert.equal(await page.locator('details [data-state="completed"]').count(), 120);
+        for (const supplier of parts) assert.deepEqual(requests[supplier], codes);
+        assert.deepEqual(batches, []);
+        assert.deepEqual(searches, []);
+        console.log("PASS 40 references, 120 distinct tasks, progressive results and refresh in " + mode);
+      }
+    } else if (extension === "login") {
+      await text("Versione " + LOGIN_RETRY_VERSION);
+      await input.fill(codes.join("\n"));
+      await page.getByRole("radio", { name: "Finestra separata" }).check();
+      await submit.click();
+      await text("Batch Chrome in corso");
+      const worker = context.serviceWorkers()[0];
+      const read = () => worker.evaluate(async () =>
+        JSON.parse((await chrome.storage.session.get("currentBatch")).currentBatch).batch);
+      await page.locator('details [data-state="intervention"]').first().waitFor();
+      await page.reload();
+      const resume = page.getByRole("button", { name: "Riprendi ricerca" });
+      await resume.waitFor({ timeout: 70000 });
+      const before = await read();
+      const tecno = b => b.tasks.filter(t => t.supplier === "tecnogarden");
+      assert.deepEqual(tecno(before).map(t => t.state), ["intervention", ...Array(4).fill("suspended")]);
+      assert.equal(before.tasks.filter(t => t.state === "completed").length, 10);
+      assert.deepEqual(requests.tecnogarden, []);
+      signedOut = false;
+      await page.getByRole("checkbox", { name: /Ho verificato/ }).check();
+      await resume.click();
+      await page.getByText("Batch Chrome terminato", { exact: true }).waitFor({ timeout: 70000 });
+      const resumed = await read();
+      assert.deepEqual(tecno(resumed)[0], tecno(before)[0]);
+      assert.equal(resumed.tasks.filter(t => t.state === "completed").length, 14);
+      assert.equal(tecno(resumed)[1].reply.outcome.products.length, 1);
+      assert.deepEqual(requests.tecnogarden, codes.slice(1));
+      const row = page.locator("details").first();
+      await row.locator("summary").click();
+      await text("Esito tecnico: Modulo di accesso visibile");
+      const retry = row.getByRole("button", { name: /Riprova ricerca .*Tecno Garden .*698369/ });
+      assert.ok(await retry.isDisabled());
+      await row.getByRole("checkbox", { name: /Confermo/ }).check();
+      await page.setViewportSize({ width: 390, height: 840 });
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+      await retry.click();
+      await text("Batch Chrome in corso");
+      await page.reload();
+      await page.getByText(/Completate 15 .*Da verificare 0/).waitFor({ timeout: 30000 });
+      const after = await read();
+      assert.equal(after.batchId, before.batchId);
+      assert.equal(after.executionMode, "separate");
+      assert.deepEqual(after.tasks.slice(1), resumed.tasks.slice(1));
+      assert.equal(after.tasks[0].reply.outcome.products[0].references, codes[0]);
+      assert.deepEqual(requests.tecnogarden, [...codes.slice(1), codes[0]]);
+      assert.deepEqual(requests.errezeta, codes);
+      assert.deepEqual(requests.kramp, codes);
+      assert.equal(await page.locator('details [data-state="completed"]').count(), 15);
+      assert.equal(await page.locator("details button").count(), 0);
+      assert.deepEqual([...batches, ...searches], []);
+      console.log("PASS Tecno Garden 698369 retry after login, separate window, two refreshes, other 14 results unchanged");
     } else if (extension === "window") {
-      await text("Versione " + WINDOW_VERSION);
+      await text("Versione " + LOGIN_RETRY_VERSION);
       await testExecutionWindow({
         page, context, codes, requests,
         hold(value) { holdKramp = value; },
@@ -239,8 +323,9 @@ async function fixture(extension) {
       assert.deepEqual(batches, []);
       assert.deepEqual(searches, []);
     } else if (extension === "batch") {
-      await text("Versione " + WINDOW_VERSION);
-      const pagesBefore = context.pages().length;
+      await text("Versione " + LOGIN_RETRY_VERSION);
+      const originalPages = context.pages();
+      const pagesBefore = originalPages.length;
       const checks = sessions;
       await input.fill([...codes, query].join("\n"));
       assert.ok(await page.getByRole("radio", { name: "Finestra attuale" }).isChecked());
@@ -293,6 +378,7 @@ async function fixture(extension) {
       const cancelled = await send(page, { type: "GET_BATCH_STATUS", batchId: cancellationId });
       await page.waitForTimeout(1400);
       assert.deepEqual((await send(page, { type: "GET_BATCH_STATUS", batchId: cancellationId })).batch, cancelled.batch);
+      assert.ok(originalPages.every(p => context.pages().includes(p)));
       assert.equal(context.pages().length, pagesBefore);
       assert.deepEqual(batches, []);
       assert.deepEqual(searches, []);
@@ -303,17 +389,79 @@ async function fixture(extension) {
       await supplier("Kramp").uncheck();
       await submit.click();
       await text("Batch Chrome in corso");
-      await page.getByText("6 di 6 ricerche concluse").waitFor({ timeout: 35_000 });
+      await page.getByText("5 di 6 ricerche concluse").waitFor({ timeout: 35_000 });
       assert.equal(await rows.locator('[data-state="completed"]').count(), 4);
-      assert.equal(await rows.locator('[data-state="intervention"]').count(), 2);
+      assert.equal(await rows.locator('[data-state="intervention"]').count(), 1);
       assert.deepEqual(requests.errezeta.slice(beforeExpiry), codes.slice(0, 2));
+      assert.equal(await rows.locator('[data-state="suspended"]').count(), 1);
       await rows.nth(1).locator("summary").click();
       await text("Errezeta Garden: Accesso richiesto");
       await rows.nth(1).getByText("Tecno Garden: Nessun risultato", { exact: true }).waitFor();
       assert.equal(context.pages().length, pagesBefore);
       console.log("PASS Errezeta login expires mid-batch, Tecno Garden finishes independently");
+      expireErrezeta = false;
+      const prior = requests.tecnogarden.length;
+      await page.getByRole("checkbox", { name: /Ho verificato/ }).check();
+      await page.getByRole("button", { name: "Riprendi ricerca" }).click();
+      await text("Batch Chrome in corso");
+      await page.getByText("Batch Chrome terminato", { exact: true }).waitFor({ timeout: 35000 });
+      assert.deepEqual(requests.errezeta.slice(beforeExpiry), codes.slice(0, 3));
+      assert.equal(requests.tecnogarden.length, prior);
+      assert.equal(await rows.locator('[data-state="completed"]').count(), 5);
+      const current = await page.evaluate(() => sessionStorage.getItem("ricambi.chrome.batch"));
+      const updated = await send(page, { type: "GET_BATCH_STATUS", batchId: current });
+      const same = await send(page, { type: "GET_BATCH_STATUS", batchId: current, revision: updated.batch.revision });
+      assert.equal(same.type, "BATCH_UNCHANGED");
+      assert.ok(!("batch" in same));
+      console.log("PASS revision-only status and explicit login recovery for never-started work");
+      await rows.nth(1).getByRole("checkbox", { name: /Confermo/ }).check();
+      await rows.nth(1).getByRole("button", { name: /Riprova ricerca/ }).click();
+      await page.getByText(/Completate 6 .*Da verificare 0/).waitFor();
+      assert.deepEqual(requests.errezeta.slice(beforeExpiry), [...codes.slice(0, 3), codes[1]]);
+      assert.equal(requests.tecnogarden.length, prior);
+      console.log("PASS explicit retry of just the Errezeta login result in the current window");
+
+      await supplier("Kramp").check();
+      await supplier("Tecno").uncheck();
+      await supplier("Errezeta").uncheck();
+      const beforeStop = requests.kramp.length;
+      await submit.click();
+      await text("Batch Chrome in corso");
+      const abandoned = context.pages().find(p => !originalPages.includes(p)) ??
+        await context.waitForEvent("page");
+      await abandoned.waitForURL(/kramp.com.*search/);
+      // The ephemeral DNS-disabled browser only runs this extension. Terminate
+      // its MV3 worker with the first search in flight. UI polling wakes it.
+      const cdp = await context.newCDPSession(page);
+      await cdp.send("ServiceWorker.enable");
+      await cdp.send("ServiceWorker.stopAllWorkers");
+      await cdp.detach();
+      await text("Batch Chrome interrotto");
+      assert.equal(await rows.locator('[data-state="interrupted"]').count(), 1);
+      assert.equal(await rows.locator('[data-state="suspended"]').count(), 2);
+      assert.equal(requests.kramp.length, beforeStop + 1);
+      assert.equal(abandoned.isClosed(), false);
+      await abandoned.close();
+      console.log("PASS Chromium worker termination leaves spent claim untouched and suspends unstarted work");
+
+      await submit.click();
+      await text("Batch Chrome in corso");
+      const worker = context.serviceWorkers()[0];
+      const id = await page.evaluate(() => sessionStorage.getItem("ricambi.chrome.batch"));
+      await page.close();
+      await worker.evaluate(async () => {
+        for (let i = 0; i < 100; i++) {
+          if (!(await chrome.storage.session.get("currentBatch")).currentBatch) return;
+          await new Promise(resolve => setTimeout(resolve, 50));
+        }
+        throw new Error("Uncleared orphan");
+      });
+      const reopened = await context.newPage();
+      await reopened.goto(app);
+      assert.equal((await send(reopened, { type: "GET_BATCH_STATUS", batchId: id })).ok, false);
+      console.log("PASS app tab closure clears current-window batch and denies reattachment");
     } else {
-      await text("Versione " + WINDOW_VERSION);
+      await text("Versione " + LOGIN_RETRY_VERSION);
       await text("Abilita Tecno Garden");
       assert.ok(await submit.isDisabled());
       await page.setViewportSize({ width: 390, height: 840 });
@@ -386,7 +534,9 @@ async function fixture(extension) {
 
 try {
   const windowsOnly = process.argv.includes("--windows-only");
-  if (!windowsOnly) await fixture(false);
+  const largeOnly = process.argv.includes("--large-only");
+  if (largeOnly) assert.equal(CHROME_BATCH_LIMIT, 40, "Build both pilot artifacts with pilotBatchLimit 40 first");
+  if (!windowsOnly && !largeOnly) await fixture(false);
   await cp(pilot, directory, { recursive: true });
   const path = join(directory, "manifest.json");
   const manifest = JSON.parse(await readFile(path, "utf8"));
@@ -395,14 +545,18 @@ try {
   manifest.host_permissions = manifest.optional_host_permissions.filter(origin => !origin.includes("tecnogarden"));
   manifest.optional_host_permissions = manifest.optional_host_permissions.filter(origin => origin.includes("tecnogarden"));
   await writeFile(path, JSON.stringify(manifest));
-  if (!windowsOnly) await fixture(true);
+  if (!windowsOnly && !largeOnly) await fixture(true);
   manifest.permissions.push(...manifest.optional_permissions);
   manifest.host_permissions.push(...manifest.optional_host_permissions);
   delete manifest.optional_permissions;
   delete manifest.optional_host_permissions;
   await writeFile(path, JSON.stringify(manifest));
-  if (!windowsOnly) await fixture("batch");
-  await fixture("window");
+  if (largeOnly) await fixture("large");
+  else {
+    if (!windowsOnly) await fixture("batch");
+    await fixture("login");
+    await fixture("window");
+  }
 } finally {
   await rm(directory, { recursive: true, force: true });
 }

@@ -660,3 +660,159 @@ The browser checks establish tab placement, active-tab state, message boundaries
 | Granit Parts | Supervised foreground single only | Existing foreground suite, comparison and batch rejection | Earlier single-code checks | Pending | Pending | Excluded from both batch modes. |
 
 Desktop checks still open include comparing offers between modes, observing window focus, minimising the window, confirming cancellation from both controls and checking window closure and personal tabs. Phase 8 remains deferred.
+
+## Phase 8 — Reliability and recovery, 2026-12-29
+
+**Step 9 · pilot 0.8.1 · protocol 1 · implemented, partial desktop verification, Windows pending.** The default remains ten distinct codes. Automated checks used synthetic data, including the 40-code tests. The operator’s separate-window login recovery test is recorded below. The earlier 0.7.1 test covered app refresh and cancellation with seven completed and eight cancelled cells.
+
+### What changed
+
+- [Scheduler](../extension/batch/scheduler.ts) and [runtime](../extension/batch/runtime.ts) keep the original independent queues, serialized writes, fresh working tabs and one claim per supplier at a time. The global cap remains four, with at most three supported background suppliers. Delays after a result remain 1 s for Tecno Garden, 1.5 s for Errezeta Garden and 2 s for Kramp. Playwright, AI and Granit’s supervised single search keep their existing paths.
+- [Batch protocol](../lib/extension/batch-protocol.ts), [client](../lib/extension/client.ts) and [background entry point](../extension/entrypoints/background.ts) add explicit resume and revision-aware status. [Configuration](../lib/extension/config.json), [capabilities](../lib/providers/capabilities.ts) and [provider validation](../lib/providers/search.ts) share the pilot limit. [Package](../extension/package.json) and [lockfile](../extension/package-lock.json) identify 0.8.1. No new dependencies, permissions, remote scripts or application origins.
+- [Execution window](../extension/batch/execution-window.ts), [progress HTML](../extension/entrypoints/progress/index.html), [progress script](../extension/entrypoints/progress/main.ts) and [working-tab guard](../extension/suppliers/owned-tab.ts) check ownership and handle interruption. The new private [preparation page](../extension/public/preparing.html) gives each new batch tab a unique local starting URL before supplier navigation where Chrome supports context inspection. It has no scripts or commercial data. A blank URL alone can be hidden from the extension during early cancellation.
+- [Batch UI](../app/chrome-batch.tsx), [search form](../app/search-client.tsx), [styles](../app/page.module.css) and [README](../README.md) explain recovery in Italian. The checklist below covers the two existing execution modes. [Scheduler tests](../tests/extension-batch.test.ts), new [storage fixtures](../tests/extension-storage.test.ts), [unified browser fixtures](../scripts/test-unified-search.mjs) and [execution-window fixtures](../scripts/test-execution-window.mjs) cover the changes.
+
+### Authority and task outcomes
+
+A start still requires a Chrome-checked gesture, exact top-level application origin and port, sender document, original tab and window, permitted suppliers, a validated ordered set of references and an unused request ID. The worker persists claims before supplier I/O. The same task ID always refers to one cell. A stop request from the verified owner can prevent navigation while a claim is being saved. Cancelling aborts collectors, preserves already committed outcomes and rejects late completions. A second batch cannot start while old collectors are draining. A stuck collector has a three-second grace period after abort. Uncertain cleanup is flagged for manual review.
+
+| State | Meaning and recovery |
+|---|---|
+| In attesa / In corso | Untouched pending work / persisted claim. An unaffected queue can keep going after a worker wake, subject to ownership, pacing and time limits. |
+| Completata | Success, partial extraction or confirmed no matches. Offers are preserved. No replay. |
+| Interrotta | The worker cannot prove how far a claimed operation got. Verify manually. Repeated status checks never issue the query again. |
+| Sospesa | Never started. Eligible cells are listed by supplier and reference once other queues stop. Only **Riprendi ricerca** can dispatch them. Expired and storage-error batches require a fresh selection. |
+| Verifica necessaria | Login, access restriction, lost permission, released or closed tab and skipped cells for that supplier. Check the first affected row. Restrictions, takeover and permission loss never enter resume. |
+| Annullata | Explicit cancellation is final, including suspended work. **Cancella risultati Chrome** clears the snapshot. |
+| Errore / Risultato non salvato | A search failure / a response that exceeded the remaining snapshot budget. Neither is evidence of no products. |
+
+**Riprendi ricerca** requires a fresh gesture in the original app tab and the displayed revision. Its request carries no supplier list, URLs, window IDs or product codes. The worker derives eligible cells from the saved grant and preserves the original mode, batch ID, deadlines, completed results and spent attempts. No automatic replay. A stale revision cannot resume another selection.
+
+**Account continuity.** Tecno Garden’s access controls, Errezeta’s signed-in links and Kramp’s login flag indicate session state. The available fixtures establish no stable visible account identifier for those three connectors. The app warns that account continuity is unverified and asks the operator to confirm the same accounts before resuming. A login prompt leaves its own result in the row until an explicit retry. Never-started work can resume after manual login only if that supplier had no earlier offers. Otherwise the remaining queue requires intervention. An account switch entirely between checks can go undetected. Cancel, clear all retained results and start a fresh run when switching accounts. No credentials, account identifiers, cookies, tokens or MFA data were added.
+
+### Recovery behaviour matrix
+
+| Interruption | Finestra attuale | Finestra separata |
+|---|---|---|
+| Refresh original app at the same origin | Restore the saved ID, selection, progress and offers. | Same. Existing progress window stays bound. |
+| Temporary messaging loss | Read-only polling retries. After three missed polls use **Riconnetti ricerca** in the original tab. | Same. The verified progress page can still cancel. |
+| Second app instance or copied ID | Cannot read, cancel, resume or clear the original batch. | Same. A copied progress page also has no authority. |
+| Close, replace or detach original app tab | Stop and purge the inaccessible run, including completed data. Reopening requires a new search. | Same. Clean up verified working and progress tabs. Keep personal tabs. |
+| Close original app window | Stop and purge. | Stop and purge even if the dedicated window remains open. |
+| Worker suspension or termination | Keep completed cells. Mark in-flight claims interrupted and suspend untouched work on the affected queues. Continue unaffected queues. | Same only after verifying the exact progress document, tab, frame, window and regular profile. Otherwise stop dispatch. |
+| Creation timeout, closed during creation, missing progress script or worker loss before binding | No dedicated window. | Suspend untouched work. No automatic fallback or new window. A late verified page is cleaned up when its callback survives. A worker lost before binding can leave an unverified tab. |
+| Close execution window | Closing the app window loses its batch. | Interrupt in-flight work, suspend pending work, preserve completed results in the app. Only explicit resume can open a replacement. |
+| Close, move, reload or navigate away from progress tab | No progress tab. | Stop. A reload replaces the document. Chrome’s loading event cannot prove intent. Do not adopt or close the replacement. Return to the app and check the remaining list. |
+| Select, move, close or unexpectedly navigate a working tab | Release it and stop that supplier. Others continue. | Same. User-created and released tabs survive cleanup. |
+| Retry after manual login | **Riprova ricerca** updates one eligible supplier and code in its existing row. | Same, with a new dedicated window for the one search. |
+| Supplier login expires, permission revoked or access restricted | Stop the affected queue. Apply the account and access rules above. | Same. Progress shows counts and supplier names only. |
+| Cancel from app | Stop dispatch, abort active work, retain finished cells. | Same. Cancellation from the verified progress page has the same effect. |
+| Manual minimisation, focus loss or slow rendering | No focus-based expiry. Existing bounded connector deadlines still apply. | Same. Normal unfocused launch remains the default. **Torna a Ricambi Chiari** makes a single focus request after a fresh owner poll. |
+| Laptop sleeps and wakes | Reconcile persisted claims on worker restart. On wake check the elapsed 30-minute dispatch limit. | Same, with progress identity verification. No guarantee that requests or timers ran during sleep. |
+| Extension disabled, updated or reloaded, or full Chrome restart | Session data is lost. A stale app ID is rejected. Start explicitly. | Same. Close leftover tabs manually. No automatic restart. |
+| Storage exception | Stop dispatch and abort active work. Keep available results in memory and attempt a guarded terminal write. | Same, including cleanup of verified resources. |
+
+The local app has no authenticated user identity that could safely transfer control to a new tab. A copied tab-scoped ID alone is insufficient. Closing the owner therefore deliberately sacrifices results. A single-code lookup can coexist with a retained Chrome batch. Starting another multi-code batch replaces the old one. A reused window ID alone never authorizes control or cleanup. The scheduler removes individual verified tabs, never an entire user window. If ownership is uncertain, inspect and close any remaining working tabs manually before resuming.
+
+### Storage, messaging and measurements
+
+Only the latest run is kept in [Chrome session storage](https://developer.chrome.com/docs/extensions/reference/api/storage?hl=en#property-session). The app keeps its ID in tab-scoped sessionStorage. The worker uses short scheduling timers and a [Chrome alarm](https://developer.chrome.com/docs/extensions/reference/api/alarms#device-sleep) for recovery. Dispatch and resume are limited to 30 minutes from the original start. Retention expires two hours from start via alarm or reconciliation. A sleeping device can delay cleanup. The bounded session ledger keeps up to 4,096 used start IDs, including after clearing a batch. Further starts fail closed until a new extension session. Closing the owner, clearing, expiry or replacement drops the snapshot. No durable archive was added.
+
+Unchanged status requests send the previous revision and receive a validated acknowledgment with batch ID and revision. Changed or restored snapshots still undergo full task, supplier, reply, URL and size validation. The progress page receives counts and supplier names, with no product or account fields. Default start messages allow 4 KiB, opt-in 40-code starts allow 16 KiB, and controls retain the 512-byte cap. The 4 MiB batch budget reserves 8 KiB for terminal updates. An oversized result receives its own storage diagnostic and earlier results stay intact. If a full session write fails the runtime attempts a small marker to prevent stale dispatch and the scheduler tries to save a stopped snapshot. If Chrome rejects all writes, the latest changes can be lost when the worker dies.
+
+Synthetic measurements below are UTF-8 bytes of JSON from `tests/extension-storage.test.ts`, using 40 references × 3 suppliers and a missing price on each task. Stored bytes include the owner and final snapshot. They exclude Chrome’s internal storage overhead, replay IDs and any separate keys. Mean offer size refers to the retained raw product, rounded to the nearest byte. The full poll includes the response envelope.
+
+| Mode | Offers per task | Tasks retained / over limit | Batch bytes | Stored bytes | Largest task reply | Mean offer | Full poll | Unchanged poll |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| Current | 3 | 120 / 0 | 151,384 | 151,460 | 1,090 | 281 | 151,524 | 188 |
+| Separate | 3 | 120 / 0 | 151,411 | 151,487 | 1,090 | 281 | 151,551 | 188 |
+| Separate, long Unicode descriptions | 30 | 100 / 20 | 4,168,411 | 4,168,487 | 41,600 | 1,373 | 4,168,551 | 188 |
+
+The representative fixture retained 360 offers. The stress case retained 3,000 offers and flagged 20 cells. A changed poll can still approach 4 MiB and storage writes still serialize the current snapshot. The large fixture is a capacity check. It makes no claim about real supplier latency, live account continuity or pricing accuracy.
+
+### Manual desktop verification
+
+Use a regular test profile, authorized accounts and permitted references. Keep personal work out of any window you plan to close. Stop a supplier test if access is challenged. See the recorded verification below for the desktop checks already exercised. Windows verification remains pending.
+
+1. **Five codes.** From the project root run `npm run extension:build` and `npm run dev`. In `chrome://extensions/` enable developer mode and reload Ricambi Chiari or load `extension/.output/chrome-mv3-pilot`. Open `http://127.0.0.1:3000`. Verify ID `iecaedgjnjaihdmjignbdnkkbkemnmkd`, **Versione 0.8.1** and **Protocollo 1**. Sign in on the supplier sites using the same profile. Select **Chrome Extension**, Tecno Garden, Errezeta Garden and Kramp. Leave Granit unchecked. Use **Abilita** if prompted. Paste the first five lines below, select **Finestra attuale** and click **Cerca 5 codici** once. Check five rows, 15 cells, independent updates, no duplicate offers and no more than one active tab per supplier. Repeat with **Finestra separata**, leaving the progress tab selected. Record counts, offer details, initial focus and any differences.
+
+```text
+698369
+35061504
+182004340/1
+182004340/10
+35061508
+491588
+310090
+310057
+17211ZE7W03
+42411200623
+```
+
+2. **Ten codes.** After the five-code checks pass, paste all ten lines. Click **Cerca 10 codici**. Repeat in both modes. Check 30 distinct cells, totals, progressive offers and automatic cleanup. Confirm an eleventh distinct reference disables submission in the default build. Use fresh five-code runs for the remaining interruption tests.
+3. **App refresh.** Wait for a completed cell and another in progress. Note the completed SKU and count, refresh the original app tab and verify the same selection, mode, results and remaining work. Open a second app tab at the same origin. It must not display or control the original batch. If messaging temporarily fails, return to the original tab and use **Riconnetti ricerca** when offered.
+4. **App tab or window closure.** Keep a blank tab open in another window. Close the original app tab mid-run and reopen the same address. Expect no previous offers or controls, no new supplier work and the ability to start afresh. Repeat with **Finestra separata** and close the original app window instead. Check that the progress page and verified supplier tabs close and personal tabs remain.
+5. **Execution window closure.** Close just the dedicated window after one result. Expect **Batch Chrome interrotto**, prior offers retained, no automatic replacement and no further dispatch. Check **Interrotte** and **Sospese** separately. If eligible, verify the displayed supplier-code list, same accounts and old tab cleanup. Check the confirmation and click **Riprendi ricerca**. Only listed cells should run in a new dedicated window.
+6. **Progress page refresh.** With a supplier active, reload only the extension progress page. Expect interruption in the app and no controls on the new document. Close the unbound page manually. Repeat by closing just the progress tab. Verify prior completed results survive each time.
+7. **Supplier takeover.** Select an inactive working tab during a run. Confirm just that supplier stops and the released tab stays open. Repeat by dragging a working tab into another window. Check that cancelling from the app leaves moved and personal tabs alone.
+8. **Supplier tab closure.** Close only an active supplier working tab using its close control without selecting it. Check **Verifica necessaria** for that supplier, continued progress elsewhere and no automatic recreation of the closed attempt.
+9. **Login expiry.** In an authorized test profile start with one supplier signed out. Confirm **Accesso richiesto** and continued progress elsewhere. Sign in manually with the original account. Once other queues settle, confirm and resume only listed untouched cells. Expand the original **Accesso richiesto** row, verify the same account, check the confirmation and click **Riprova ricerca**. Check that only this supplier and code run, that its result replaces the warning and that the other results survive a refresh. Also test a naturally expired session after a price was returned. Earlier prices should remain available and no further work for that supplier should be resumable. If the account changes, cancel, clear and start again. Never attempt to pass a challenge automatically.
+10. **App cancellation.** After several cells finish click **Annulla batch** in the app. Expect zero waiting/running tasks, no new tabs, finished offers retained and verified tabs cleaned up. Wait for cleanup, refresh, confirm cancelled cells stay cancelled and try a new multi-code batch. Repeat both modes.
+11. **Progress cancellation.** Start separately and add a personal blank tab in the execution window. Reselect progress. Try **Torna a Ricambi Chiari**, then return to progress and click **Annulla batch**. Verify the app totals and earlier offers. Only the personal tab should remain in that window. Close it yourself.
+12. **Minimisation and sleep.** Start separately. Minimise only the execution window with the OS control. Monitor at least one completed task in the original app. Restore if still running. Record any timeouts, missing fields, unexpected focus or stale counts. Compare with the unminimised run. In a separate test sleep and wake the laptop. Check for expired or interrupted work and absence of duplicate queries. Delayed rendering alone should never cause the app to claim the user closed a window.
+13. **Browser restart.** In the disposable profile quit Chrome completely mid-run, reopen Chrome and the app and confirm no session results or spontaneous searches. Check that a new batch works. Repeat by reloading the extension instead. For worker-only interruption, use `chrome://serviceworker-internals/` if available, locate the pilot ID and stop just its worker during a lookup. Return to the original app. Confirm spent operations remain interrupted and no old working tabs are claimed.
+14. **Fresh batch after interruption.** Instead of resuming, enter two different authorized codes and click **Cerca 2 codici**. Expect only the new six cells, no late offers from the old attempt and no lock after cleanup. After completion select **Cancella risultati Chrome**, refresh and check that the batch stays cleared.
+15. **Controlled 40-code pilot.** Default `pilotBatchLimit` is `10` in `lib/extension/config.json`. In an isolated test copy change that field to the number `40`, run `npm run build`, `npm run extension:build` and `npm run test:search:offline -- --large-only`. The last command requires the expanded setting. It exercises both modes against intercepted synthetic pages and checks that 41 distinct codes are rejected. Keep the operator build at ten until authenticated smaller runs have passed and a larger test has been authorized. For that test restart Next.js and reload the matching pilot, paste 40 approved distinct references, select the three background suppliers, check **Cerca 40 codici** and verify 120 cells, progress, refresh, cancellation and no repeated pairs. Restore the setting to ten and rebuild both artifacts before returning to routine use. Playwright remains capped at ten.
+
+For each authenticated test record the OS, Chrome and extension versions, mode, suppliers, sanitized reference list, counts, timing of the interruption, retained results and tabs left open. Repeat on Windows with special attention to focus, minimisation, sleep, permission prompts and tab movement. Do not copy credentials, account identifiers or session data into the log.
+
+### Recorded verification
+
+Node 22.12.0, Next.js 16.5.3, WXT 0.21.5 and Playwright 1.64.1. Chromium ran outside the sandbox with disposable profiles, public DNS disabled and intercepted fixtures. The 40-code build used an isolated copy with no authentication files. The repository and its unpacked pilot remain configured for ten.
+
+| Command | Evidence |
+|---|---|
+| `npm test` and `npm run extension:test` | 96 root tests passed, including 65 extension tests. The extension suite is a subset. Covers serialized cancellation and late completion, simulated worker/session loss, delayed creation, timeouts, missing progress document, stale owner and revision rejection, storage exceptions, write-failure marker, cleanup exceptions, no recovery through access restrictions and 120-task pacing, recovery, cancellation and storage in controlled scheduler fixtures. |
+| `npm run typecheck`, `npm run extension:check`, `npm run lint`, `git diff --check` | Passed. |
+| `NEXT_TELEMETRY_DISABLED=1 npm run build` | Passed. The static app and existing search, batch and auth routes built. |
+| `npm run extension:build` and `npm run extension:build:production` | Both builds and manifest checks passed. Pilot ID unchanged. Production has no external origins or host, optional or required permissions. |
+| `npm run extension:test:browser` and `npm run test:kramp:offline` | Passed all four controlled supplier browser suites and the five offline Kramp Playwright cases. |
+| `npm run test:search:offline` | Passed the unified fixture including absence of the extension, stubbed Playwright and AI dispatch, single-code Chrome comparison, 30-cell batch, cancellation, login expiry and safe resume, revision acknowledgment, app closure, second-tab denial and the window cases. Chromium’s test-only DevTools session terminated the worker mid-search. Polling restored one interrupted and two suspended cells, with one observed supplier request and the old working tab preserved. |
+| `npm run test:search:offline -- --windows-only` | Passed independently. Includes normal completion, app refresh, cancellation from both controls, execution and original window closure, progress reload, navigation and closure, an unbound copy, explicit resume of two untouched codes, supplier closure, takeover and movement, and personal tab preservation. |
+| `npm run test:search:offline -- --large-only` | Passed in the isolated 40-code build, including the final rerun. Both modes completed 120 distinct tasks each, showed progressive results, restored after app refresh and issued the expected ordered requests for each supplier. The fixture also checked deduplication and 41-code rejection. |
+
+Early runs exposed stale test expectations for failure counts and one extra tab after cancellation. The tests now distinguish interrupted, suspended and skipped cells. The implementation fences dispatch during cancellation, verifies temporary startup destinations and reports uncertain cleanup. Repeated controlled runs passed. No outstanding pre-existing failure was identified in the commands above. Exact desktop focus, account changes between successful requests, natural worker eviction, permissions revoked during real navigation, OS sleep, unexpected browser exit and Windows remain manual checks.
+
+### Operator report and investigation, pilot 0.8.0, 2026-12-29
+
+The operator used the first five codes in step 1 with **Finestra separata**, minimised the execution window and refreshed the original app tab. The batch continued and unrelated tabs remained open. The screenshots show these results for Tecno Garden, Errezeta Garden and Kramp.
+
+- Before resume, Errezeta Garden and Kramp had finished all ten of their searches. Tecno Garden showed **Accesso richiesto** for `698369` after 1.6 seconds. Only `35061504`, `182004340/1`, `182004340/10` and `35061508` appeared as **Sospesa**.
+- After manual sign-in, confirmation and **Riprendi ricerca**, those four searches returned two offers, one partial result, a confirmed empty result and two offers respectively. The other suppliers’ counts stayed the same. The batch ended with 14 completed and one **Da verificare**. The first row retained its original login result. It received no second check.
+
+A one-off Chromium test with intercepted pages reproduced the 10/1/4 split, app refresh and the 14/1 outcome. The saved first attempt and all ten other supplier results were unchanged. A separate single-code search for `698369` with only Tecno Garden selected submitted that code once and left the saved batch intact.
+
+The operator had accessed Tecno Garden earlier that day. In separate offline checks a visible username field, a temporary **Accedi** link and an HTTP 401 response each produced the same **Sessione scaduta (0)** message before any code was submitted. The recorded result lacks the signal that caused it. The live session’s expiry and any connection to minimisation or refresh remain unconfirmed.
+
+| Supplier | Implemented | Offline tests | Live authenticated | Repeated reliability | Windows | Limitations |
+|---|---|---|---|---|---|---|
+| Tecno Garden | Single and both Chrome batch modes | Connector, 120-cell runs and recovery fixtures | Four searches completed after manual login in the separate window | Pending | Pending | Initial login signal unknown. Check price basis and background timing. |
+| Errezeta Garden | Single and both Chrome batch modes | Connector, login expiry, resume and 120-cell runs | Five separate-window searches completed and retained | Pending | Pending | Verify expiry with earlier commercial offers. |
+| Kramp | Single and both Chrome batch modes | Connector, worker termination, tab ownership, 120-cell runs and Playwright | Five separate-window searches completed and retained, four partial | Pending | Pending | Check partial prices and account continuity. |
+| Granit Parts | Supervised foreground single only | Existing Chromium suite and batch rejection | Earlier single-code checks only | Pending | Pending | Excluded from background batches and resume. |
+
+### Login detection and individual retry, pilot 0.8.1
+
+The [Tecno Garden connector](../extension/suppliers/tecnogarden.ts) rechecks a visible login field or «Accedi» control for 1.5 seconds in the same owned document. The [page check](../extension/suppliers/tecnogarden-dom.ts) returns before interacting with the page while either signal is visible. An HTTP 401 ends the attempt immediately. Challenges, 403 and 429 still stop the supplier. [Validated replies](../lib/extension/tecnogarden-protocol.ts) carry only an optional, predefined login signal. The [result mapper](../lib/extension/tecnogarden-result.ts) and app show the observed reason without claiming that the session expired or that a search found zero products.
+
+**Riprova ricerca** requires pilot 0.8.1 or later. Once all active queues settle, expand the affected code, verify the same supplier account, check the confirmation and click the button. The app sends `RETRY_LOGIN_TASK` with the original batch ID, revision, task ID and confirmation. Chrome checks the user gesture. The worker verifies the original owner, 30-minute limit and stored login outcome. It derives the supplier, reference and mode from the saved batch. Only that cell gets a new attempt with a distinct reply ID. No new permission or storage area is used.
+
+**Riprendi ricerca** remains limited to untouched cells. A retry can run before or after resume. If the supplier returned offers before a subsequent login prompt, or encountered a restriction or lost tab ownership, start a separate search for missing codes. Cancelled batches cannot retry. A new login prompt requires another manual decision. Reloading the extension clears the previous session, so retain any needed results before installing 0.8.1.
+
+The five-code offline Chromium fixture reproduced the original login interruption and resumed the four untouched Tecno Garden searches. After the individual retry for `698369`, 15 searches were complete and the other 14 saved results were identical. The test included two app refreshes and a narrow viewport. The current-window fixture also retried just one Errezeta Garden code. Connector fixtures checked delayed session rendering, persistent controls, HTTP 401 and challenges. The new automated tests cover exact requests, owner, revision, permissions, account boundaries, cancellation, pacing, worker loss, expiry and reply correlation.
+
+Verification for 0.8.1 passed all 100 root tests, including the 69 extension tests. TypeScript, lint, the Next.js build, both extension builds and manifest checks passed. All four supplier browser suites, the unified search suite, the separate-window suite and the offline Kramp Playwright suite passed. The 40-code browser measurements above are from 0.8.0. The automated checks used no live supplier accounts.
+
+**Manual retest passed · 2026-12-29.** The operator confirmed that the Tecno Garden login recovery and individual retry update worked in pilot 0.8.1.
+
+**Phase 8 stops here.** A clean five-code comparison in both modes, the ten-code checks and Windows validation remain open. Phase 9 benchmarking has not started.

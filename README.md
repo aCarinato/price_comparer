@@ -98,13 +98,21 @@ Scegliere il metodo e i fornitori, inserire il codice e premere **Cerca offerte*
 
 ### Estensione Chrome locale
 
-L’estensione è facoltativa. Per un codice il pilot 0.7.1 confronta i fornitori selezionati in sequenza. Con **Chrome Extension**, usare **Abilita** per ciascun sito che richiede il permesso. Si può deselezionare un sito per escluderlo dal confronto. **Sito abilitato** indica solo il permesso concesso. Accedere separatamente ai portali nel profilo Chrome dell’estensione. **Granit richiede una scheda in primo piano**. Lasciare in background le schede degli altri fornitori.
+L’estensione è facoltativa. Per un codice il pilot 0.8.1 confronta i fornitori selezionati in sequenza. Con **Chrome Extension**, usare **Abilita** per ciascun sito che richiede il permesso. Si può deselezionare un sito per escluderlo dal confronto. **Sito abilitato** indica solo il permesso concesso. Accedere separatamente ai portali nel profilo Chrome dell’estensione. **Granit richiede una scheda in primo piano**. Lasciare in background le schede degli altri fornitori.
 
 Per una ricerca multipla con Chrome, deselezionare Granit, inserire da 2 a 10 codici distinti e premere **Cerca N codici**. Ogni fornitore procede in autonomia, una ricerca per volta. Aprire la riga di un codice per consultare le offerte già disponibili. **Annulla batch** ferma le ricerche in corso e in attesa, conservando i risultati già ricevuti. Se una scheda di lavoro passa in primo piano, il fornitore si ferma. Verificare l'accesso e avviare una nuova ricerca per i soli codici mancanti.
 
 Con almeno due codici, **Finestra di ricerca · test** permette di scegliere tra **Finestra attuale** (predefinita) e **Finestra separata**. La seconda apre una finestra normale nello stesso profilo con una scheda di avanzamento selezionata. Puoi continuare a lavorare nella finestra principale. Usa **Torna a Ricambi Chiari** per ritrovare l’app. Chiudendo la finestra separata o la scheda di avanzamento interrompi il batch. Se selezioni o sposti una scheda fornitore si ferma solo quel fornitore. I risultati già acquisiti rimangono disponibili. [Prove manuali della fase 7B](docs/chrome-extension-progress.md#phase-7b--dedicated-chrome-execution-window-2026-12-29)
 
-Il pilot usa i permessi `storage` e `alarms` per conservare l’ultimo batch nella sessione Chrome e riattivare la coda. Per ritrovare i risultati ricaricare la stessa scheda dell’app, mantenendo lo stesso indirizzo. Usare **Cancella risultati Chrome** prima di cambiare account. Chiudendo Chrome o ricaricando l’estensione si perde il batch. [Prove manuali e limiti della fase 7](docs/chrome-extension-progress.md#phase-7--progressive-batch-searches-2026-12-28)
+**Recupero del batch Chrome (0.8.1).** Lascia aperta la scheda originale dell’app. Puoi ricaricarla allo stesso indirizzo o usare **Riconnetti ricerca** dopo una disconnessione. Se chiudi o sposti la scheda in un’altra finestra, il batch viene fermato e cancellato. Una seconda scheda non può recuperarlo. Se ricarichi la pagina di avanzamento nella finestra separata, interrompi la ricerca. Puoi ancora consultare le offerte nella scheda originale.
+
+Dopo un’interruzione, controlla i codici indicati per ciascun fornitore e chiudi manualmente eventuali schede di lavoro rimaste aperte. Se compare **Riprendi ricerca**, verifica gli stessi account, seleziona la conferma e premi il pulsante entro 30 minuti dall’avvio. Ripartono solo le ricerche sospese mai avviate. Verifica separatamente le operazioni interrotte. **Annulla batch** rende definitiva la cancellazione delle ricerche ancora da fare.
+
+Se un codice mostra **Accesso richiesto**, accedi al portale con lo stesso account e attendi che le ricerche in corso finiscano. Apri la riga del codice, verifica il fornitore, seleziona la conferma e premi **Riprova ricerca** entro 30 minuti dall’avvio del batch. Il risultato del singolo fornitore viene aggiornato nella stessa riga. Puoi farlo prima o dopo **Riprendi ricerca**. In modalità **Finestra separata** si apre una nuova finestra di lavoro. Se il fornitore aveva già restituito offerte prima di richiedere l’accesso, effettua una nuova ricerca separata per i codici mancanti.
+
+Per Tecno Garden, l’estensione attende 1,5 secondi per verificare se i controlli di accesso restano visibili. **Esito tecnico** distingue il modulo di accesso, il comando «Accedi» e una richiesta di autenticazione HTTP 401. Questi segnali da soli non confermano che la sessione sia scaduta.
+
+L’estensione usa `storage` e `alarms` per conservare un solo batch nella sessione Chrome, fino a due ore dall’avvio. Un nuovo batch sostituisce il precedente. Usa **Cancella risultati Chrome** prima di cambiare account. L’estensione verifica l’accesso, ma non può verificare l’identità dell’account. Riavviando Chrome o ricaricando l’estensione si perde il batch. Il limite predefinito resta di 10 codici. [Recupero, prove manuali e configurazione del pilot a 40 codici](docs/chrome-extension-progress.md#phase-8--reliability-and-recovery-2026-12-29)
 
 L'app Next.js e l'estensione hanno installazioni e build separate. Da una nuova copia del repository:
 
@@ -129,7 +137,7 @@ Installazione manuale in Chrome:
 2. Attivare **Modalità sviluppatore**.
 3. Fare clic su **Carica estensione non pacchettizzata** e scegliere la cartella `chrome-mv3-pilot` indicata sopra, non la cartella `extension/` e non `.output/chrome-mv3`.
 4. Verificare che Chrome mostri l'ID `iecaedgjnjaihdmjignbdnkkbkemnmkd`.
-5. In un terminale separato eseguire `npm run dev`, quindi aprire `http://127.0.0.1:3000` oppure `http://localhost:3000`. L'indicatore deve mostrare **Estensione connessa**, **Versione 0.7.1** e **Protocollo 1**.
+5. In un terminale separato eseguire `npm run dev`, quindi aprire `http://127.0.0.1:3000` oppure `http://localhost:3000`. L'indicatore deve mostrare **Estensione connessa**, **Versione 0.8.1** e **Protocollo 1**.
 
 L'ID è stabile grazie alla chiave pubblica di sviluppo in `lib/extension/config.json`. La build locale consente messaggi esterni soltanto da `http://localhost:3000` e `http://127.0.0.1:3000`, con porta verificata anche dal service worker. La build `npm run extension:build:production` esclude la connessione locale e i permessi fornitore.
 
@@ -160,7 +168,7 @@ Il manifest del pilot continua a dichiarare `webRequest` soltanto per Tecno Gard
 
 #### Confronto manuale Errezeta Garden per `35061504`
 
-1. Con il pilot `0.7.1`, accedere dal portale nel profilo Chrome dell'estensione. Cercare `35061504` sul sito e aprire i dettagli di ciascuna offerta. [Errezeta Garden](https://errezetagarden.com/)
+1. Con il pilot `0.8.1`, accedere dal portale nel profilo Chrome dell'estensione. Cercare `35061504` sul sito e aprire i dettagli di ciascuna offerta. [Errezeta Garden](https://errezetagarden.com/)
 2. Tornare all'app, lasciare solo `35061504` nel campo e selezionare **Chrome Extension** e solo **Errezeta Garden**. Premere **Abilita Errezeta Garden** se necessario e poi **Cerca offerte**. Lasciare la scheda di lavoro in background e verificare **Metodo: Chrome Extension** nel risultato.
 3. Eseguire la stessa ricerca con **Cerca offerte**, selezionando solo **Errezeta Garden** e **Playwright**. In **Gestione accessi**, verificare prima che la sessione Playwright sia valida e appartenga allo stesso account usato nel portale.
 4. Affiancare sito, Chrome e Playwright per codice articolo. Confrontare tutte le offerte e varianti, riferimenti, prezzo di listino, prezzo cliente, IVA, disponibilità e confezione. Annotare l'ora e gli eventuali scostamenti. Una quantità di confezione senza base prezzo dichiarata resta **base prezzo non verificata**.
@@ -169,7 +177,7 @@ Il riferimento storico del 29 ottobre 2026 è una sola offerta Playwright per `3
 
 #### Confronto manuale Kramp per `698369` e `35061504`
 
-1. Con il pilot `0.7.1`, accedere a Kramp dal portale nello stesso profilo Chrome dell'estensione. [Kramp Italia](https://www.kramp.com/shop-it/it)
+1. Con il pilot `0.8.1`, accedere a Kramp dal portale nello stesso profilo Chrome dell'estensione. [Kramp Italia](https://www.kramp.com/shop-it/it)
 2. Nell'app inserire `698369` e selezionare **Chrome Extension** e solo **Kramp**. Premere **Abilita Kramp** se necessario e poi **Cerca offerte**. Lasciare la scheda di lavoro in background. Verificare che **Metodo: Chrome Extension** compaia nel risultato.
 3. Eseguire `35061504` con lo stesso pulsante, poi ripetere `698369`. Controllare che il titolo e le schede corrispondano al codice della ricerca corrente. Per `35061504` confrontare il codice articolo e i riferimenti con tutti i suffissi. Le corrispondenze con riferimenti differenti devono restare **Corrispondenza da verificare**.
 4. Affiancare il portale e **Cerca offerte** con solo **Kramp**, **Playwright** e una sessione Playwright dello stesso account. Per ciascun codice articolo verificare **Lordo**, **Netto**, disponibilità, **Unità** e **Quantità per confezione**. Annotare l'ora e gli eventuali scostamenti. L'IVA e la base prezzo restano da verificare.

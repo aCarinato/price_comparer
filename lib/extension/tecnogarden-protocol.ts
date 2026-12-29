@@ -35,6 +35,8 @@ export type TecnoGardenLookupStatus = typeof LOOKUP_STATUSES[number];
 
 const TAB_RELEASE_REASONS = ["activated", "unexpected_destination", "url_unavailable"] as const;
 export type TecnoGardenTabReleaseReason = typeof TAB_RELEASE_REASONS[number];
+const LOGIN_SIGNALS = ["login_form", "login_link", "http_401"] as const;
+export type TecnoGardenLoginSignal = typeof LOGIN_SIGNALS[number];
 
 export interface TecnoGardenProductSnapshot {
   productUrl: string;
@@ -55,6 +57,7 @@ export interface TecnoGardenLookupOutcome {
   candidateCount: number;
   durationMs: number;
   tabReleaseReason?: TecnoGardenTabReleaseReason;
+  loginSignal?: TecnoGardenLoginSignal;
 }
 
 export function tecnoGardenLookupRequest(partNumber: string, requestId: string) {
@@ -150,11 +153,16 @@ export function validateTecnoGardenLookupReply(
   const outcome = value.outcome;
   if (!isRecord(outcome)) return undefined;
   const hasReleaseReason = Object.hasOwn(outcome, "tabReleaseReason");
-  const keys = hasReleaseReason ? [...OUTCOME_KEYS, "tabReleaseReason"] : OUTCOME_KEYS;
+  const hasLoginSignal = Object.hasOwn(outcome, "loginSignal");
+  const keys: string[] = [...OUTCOME_KEYS];
+  if (hasReleaseReason) keys.push("tabReleaseReason");
+  if (hasLoginSignal) keys.push("loginSignal");
+  const loginSignal = hasLoginSignal && LOGIN_SIGNALS.find(signal => signal === outcome.loginSignal);
   const tabReleaseReason = hasReleaseReason && TAB_RELEASE_REASONS.find(reason => reason === outcome.tabReleaseReason);
-  if (!hasExactKeys(outcome, keys) ||
+  if (!hasExactKeys(outcome, keys.sort()) ||
       !LOOKUP_STATUSES.some(status => status === outcome.status) ||
       (hasReleaseReason && (outcome.status !== "tab_released" || !tabReleaseReason)) ||
+      (hasLoginSignal && (outcome.status !== "login_required" || !loginSignal)) ||
       !Array.isArray(outcome.products) || outcome.products.length > TECNO_GARDEN_MAX_PRODUCTS ||
       !outcome.products.every(isTecnoGardenProductSnapshot) ||
       typeof outcome.candidateCount !== "number" || !Number.isInteger(outcome.candidateCount) ||
@@ -169,5 +177,6 @@ export function validateTecnoGardenLookupReply(
     candidateCount: outcome.candidateCount,
     durationMs: outcome.durationMs,
     ...(tabReleaseReason && { tabReleaseReason }),
+    ...(loginSignal && { loginSignal }),
   };
 }

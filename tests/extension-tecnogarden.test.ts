@@ -88,6 +88,25 @@ test("tab release replies accept only a bounded reason and still accept the orig
   assert.equal(validateTecnoGardenLookupReply(reply("url_unavailable", "login_required"), requestId), undefined);
 });
 
+test("login diagnostics identify the signal, never treating a control or 401 as proof of expiry or zero matches", () => {
+  const outcome = { status: "login_required" as const, candidateCount: 0, products: [], durationMs: 2000 };
+  const base = tecnoGardenLookupReply(requestId, "0.8.1", outcome);
+  const now = "2026-12-29T11:00:00.000Z";
+  for (const loginSignal of ["login_link", "login_form", "http_401", undefined]) {
+    const reply = loginSignal ? { ...base, outcome: { ...outcome, loginSignal } } : base;
+    const validated = validateTecnoGardenLookupReply(reply, requestId);
+    assert.ok(validated);
+    const [result] = tecnoGardenSearchResponse("698369", validated, now, now).results;
+    assert.equal(result.status, "login_required");
+    assert.equal(result.diagnostics?.[0].code, "extension_" + (loginSignal ?? "login_required"));
+    assert.equal(result.diagnostics?.[0].observedCount, undefined);
+  }
+  for (const patch of [{ loginSignal: "secret" }, { loginSignal: null }, { status: "no_matches", loginSignal: "http_401" },
+    { loginSignal: "login_link", tabReleaseReason: "activated" }]) {
+    assert.equal(validateTecnoGardenLookupReply({ ...base, outcome: { ...outcome, ...patch } }, requestId), undefined);
+  }
+});
+
 test("the shared parser preserves net price, references, packaging and stock", () => {
   const now = "2026-12-28T15:00:00.000Z";
   const [result] = tecnoGardenSearchResponse("00698369", {

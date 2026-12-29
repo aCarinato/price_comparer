@@ -24,7 +24,10 @@ export type TecnoGardenPage = {
 };
 
 export type TecnoGardenDomResult = TecnoGardenPage | {
-  kind: "moved" | "loading" | "restricted" | "login_required" | "submitted" | "revealed" | "control_missing";
+  kind: "moved" | "loading" | "restricted" | "submitted" | "revealed" | "control_missing";
+} | {
+  kind: "login_required";
+  signal: "login_form" | "login_link";
 };
 
 // Chrome serializes this function for injection. Keep the helpers inside it.
@@ -49,11 +52,13 @@ export function tecnoGardenDom(
     firstVisible(document, 'iframe[src*="challenges.cloudflare.com"], iframe[title*="captcha" i], .g-recaptcha')
   ) return { kind: "restricted" };
 
-  const hasLogin = firstVisible(document, 'input[name="username"], input[placeholder*="codice utente" i]') ||
-    Array.from(document.querySelectorAll<HTMLElement>("a, button")).some(
-      element => /^accedi$/i.test(clean(element.innerText)) && visible(element),
-    );
-  if (hasLogin) return { kind: "login_required" };
+  // Return before any interaction. Never read credentials or click a login control.
+  if (firstVisible(document, 'input[name="username"], input[placeholder*="codice utente" i]')) {
+    return { kind: "login_required", signal: "login_form" };
+  }
+  if (Array.from(document.querySelectorAll<HTMLElement>("a, button")).some(
+    element => /^accedi$/i.test(clean(element.innerText)) && visible(element),
+  )) return { kind: "login_required", signal: "login_link" };
 
   const dismissWelcome = () => {
     const close = firstVisible<HTMLElement>(

@@ -1,3 +1,5 @@
+import config from "../extension/config.json";
+import { MAX_BATCH_CODES } from "../search-input";
 import { isExtensionVersion } from "../extension/protocol";
 import { ERREZETA_BASE_URL } from "../suppliers/errezeta-site";
 import { GRANIT_BASE_URL } from "../suppliers/granit-site";
@@ -7,6 +9,16 @@ import type { LookupRunMetadata, ResultSupplierId, SupplierId } from "../supplie
 
 export type ExecutionMethod = LookupRunMetadata["method"];
 
+export const RECOVERY_VERSION = "0.8.0";
+export const LOGIN_RETRY_VERSION = "0.8.1";
+// One shared build setting for the app and unpacked extension. Fail closed on typos.
+export const CHROME_BATCH_LIMIT = config.pilotBatchLimit === 40 ? 40 : MAX_BATCH_CODES;
+
+export function batchLimit(method: ExecutionMethod, version?: string) {
+  return method === "chrome_extension" && version && atLeastVersion(version, RECOVERY_VERSION)
+    ? CHROME_BATCH_LIMIT : MAX_BATCH_CODES;
+}
+
 export const METHODS = {
   deterministic: {
     label: "Playwright", authentication: "local", single: true, batch: true,
@@ -14,7 +26,7 @@ export const METHODS = {
   },
   chrome_extension: {
     label: "Chrome Extension", authentication: "chrome", single: true, batch: true,
-    description: "Fino a 10 codici con il tuo profilo Chrome. Granit solo per un codice.",
+    description: "Usa il tuo profilo Chrome. Granit solo per un codice.",
   },
   agent: {
     label: "Agente AI", authentication: "local", single: true, batch: false,

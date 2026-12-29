@@ -1,11 +1,11 @@
 import { batchSelection, type ChromeBatchView } from "../extension/batch-protocol";
 import { authorizeComparison, chromeBatch, ChromeRequestError, searchInChrome } from "../extension/client";
 import { isKrampPartNumber } from "../extension/kramp-protocol";
-import { isValidPartNumber, MAX_BATCH_CODES } from "../search-input";
+import { isValidPartNumber } from "../search-input";
 import type {
   AgentModel, BatchSearchJob, DisplaySupplierLookupResult, ResultSupplierId, SearchResponse,
 } from "../suppliers/types";
-import { atLeastVersion, BATCH_VERSION, COMPARISON_VERSION, METHODS, WINDOW_VERSION, supportsMethod, supplierAvailability, type ExecutionMethod } from "./capabilities";
+import { atLeastVersion, batchLimit, BATCH_VERSION, COMPARISON_VERSION, METHODS, WINDOW_VERSION, supportsMethod, supplierAvailability, type ExecutionMethod } from "./capabilities";
 import { failedLookup } from "./outcomes";
 
 interface SearchInput {
@@ -21,7 +21,8 @@ export function searchIssue({ method, suppliers, partNumbers, extensionVersion, 
   if (!Object.hasOwn(METHODS, method)) return "Metodo di ricerca non supportato.";
   if (!partNumbers.length) return "Inserisci almeno un codice prodotto.";
   if (partNumbers.length > 1 && !METHODS[method].batch) return "Per più codici seleziona Playwright o lascia un solo codice.";
-  if (partNumbers.length > MAX_BATCH_CODES) return `Puoi cercare al massimo ${MAX_BATCH_CODES} codici per volta.`;
+  const limit = batchLimit(method, extensionVersion);
+  if (partNumbers.length > limit) return `Puoi cercare al massimo ${limit} codici per volta.`;
   if (!partNumbers.every(isValidPartNumber)) return "Inserisci codici validi di massimo 64 caratteri.";
   if (method === "chrome_extension" && partNumbers.length > 1) {
     if (separateWindow && extensionVersion && !atLeastVersion(extensionVersion, WINDOW_VERSION)) {

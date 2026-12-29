@@ -15,7 +15,7 @@ let connected = false;
 function unavailable() {
   heading.textContent = "Nessuna ricerca collegata";
   details.hidden = true;
-  intro.textContent = "Verifica lo stato del batch nella scheda originale di Ricambi Chiari.";
+  intro.textContent = "Se hai ricaricato questa pagina, la ricerca si è interrotta. Verifica lo stato nella scheda originale di Ricambi Chiari.";
   document.querySelector("#suppliers")!.replaceChildren();
   document.querySelector("aside")!.hidden = true;
   back.disabled = cancel.disabled = true;
@@ -36,22 +36,25 @@ async function refresh() {
     document.querySelector("aside")!.hidden = false;
   }
   connected = true;
-  const { total, pending, running, completed } = state.counts;
+  const { total, pending, running, completed, suspended } = state.counts;
   bar.max = total;
-  bar.value = total - pending - running;
+  bar.value = total - pending - running - suspended;
   document.querySelector("#total")!.textContent = `${bar.value} di ${total} ricerche concluse · ${completed} completate`;
   const rows = state.suppliers.map(({ name, counts }) => {
     const row = document.createElement("article");
     const title = document.createElement("strong");
     title.textContent = name;
     const status = document.createElement("span");
-    const done = counts.total - counts.pending - counts.running;
+    const done = counts.total - counts.pending - counts.running - counts.suspended;
     const labels = [`${done} di ${counts.total} concluse`];
     if (counts.running) labels.push("In corso");
     else if (counts.pending) labels.push("In attesa");
     if (counts.failed) labels.push(`Errori ${counts.failed}`);
     if (counts.intervention) labels.push(`Da verificare ${counts.intervention}`);
-    if (counts.failed || counts.intervention) status.className = "warning";
+    if (counts.interrupted) labels.push(`Interrotte ${counts.interrupted}`);
+    if (counts.suspended) labels.push(`Sospese ${counts.suspended}`);
+    if (counts.storage_limit) labels.push(`Non salvate ${counts.storage_limit}`);
+    if (counts.failed || counts.intervention || counts.interrupted || counts.suspended || counts.storage_limit) status.className = "warning";
     status.textContent = labels.join(" · ");
     row.append(title, status);
     return row;

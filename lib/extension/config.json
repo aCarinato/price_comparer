@@ -7,5 +7,6 @@
   ],
   "protocolVersion": 1,
   "maxMessageBytes": 512,
+  "pilotBatchLimit": 10,
   "handshakeTimeoutMs": 1500
 }

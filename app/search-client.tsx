@@ -2,12 +2,12 @@
 
 import Image from "next/image";
 import { FormEvent, useCallback, useEffect, useRef, useState } from "react";
-import { atLeastVersion, COMPARISON_VERSION, LOCAL_SUPPLIERS, METHOD_IDS, METHODS, SUPPLIER_IDS, SUPPLIERS, WINDOW_VERSION, supplierAvailability, type ExecutionMethod } from "@/lib/providers/capabilities";
+import { atLeastVersion, batchLimit, COMPARISON_VERSION, LOCAL_SUPPLIERS, METHOD_IDS, METHODS, SUPPLIER_IDS, SUPPLIERS, WINDOW_VERSION, supplierAvailability, type ExecutionMethod } from "@/lib/providers/capabilities";
 import { getLocalSessions, updateLocalSession } from "@/lib/providers/local-sessions";
 import { cancelBatch, executeSearch, getBatch, searchIssue } from "@/lib/providers/search";
 import { confirmedEmpty, permissionDenied, resultHeading } from "@/lib/providers/outcomes";
 import { granitProductUrl } from "@/lib/suppliers/granit-site";
-import { MAX_BATCH_CODES, parsePartNumberLines } from "@/lib/search-input";
+import { parsePartNumberLines } from "@/lib/search-input";
 import type { SupplierLoginPublicState as SupplierLoginState, SupplierLoginStatus } from "@/lib/suppliers/login-manager";
 import type { AgentModel, BatchSearchJob, DisplaySupplierLookupResult, LookupDiagnosticCode, LookupPhaseName, MatchKind, Offer, ResultSupplierId, SearchResponse, SupplierId } from "@/lib/suppliers/types";
 import type { ChromeBatchView } from "@/lib/extension/batch-protocol";
@@ -46,6 +46,10 @@ const PHASE_LABELS: Record<LookupPhaseName, string> = {
 const DIAGNOSTIC_LABELS: Record<LookupDiagnosticCode, string> = {
   auth_state_missing: "Accesso locale non configurato",
   session_expired: "Sessione scaduta",
+  extension_login_required: "Il portale richiede l’accesso",
+  extension_login_form: "Modulo di accesso visibile",
+  extension_login_link: "Comando «Accedi» visibile",
+  extension_http_401: "Il portale richiede l’autenticazione (HTTP 401)",
   access_block_detected: "Blocco di accesso rilevato",
   search_results_confirmed: "Risultati della ricerca confermati",
   search_no_matches_confirmed: "Assenza di risultati confermata dal portale",
@@ -376,7 +380,7 @@ export default function SearchClient() {
   const canEnableSites = isChrome && chrome.version && atLeastVersion(chrome.version, COMPARISON_VERSION);
   const needsPermission = canEnableSites && suppliers.some(id => !chrome.permissions[id]);
   const issue = searchIssue(input);
-  const blocked = busy || loginActive || Boolean(issue) || Boolean(needsPermission);
+  const blocked = busy || (isChrome && chromeJob.disconnected) || loginActive || Boolean(issue) || Boolean(needsPermission);
 
   async function enableSupplier(supplier: ResultSupplierId) {
     if (busy || running.current) return;
@@ -510,7 +514,7 @@ export default function SearchClient() {
             {isChrome && (
               <div className={styles.accessIntro}>
                 <p>Accedi ai portali nel tuo profilo Chrome. {partNumbers.length > 1
-                  ? "Lascia le schede di lavoro in background. Ogni fornitore procede in modo indipendente."
+                  ? "Lascia le schede di lavoro in background e usa gli stessi account. Se chiudi la scheda dell’app, la ricerca si ferma e perdi i risultati."
                   : "L’estensione verifica l’accesso durante la ricerca, un fornitore alla volta."}</p>
                 {needsPermission && <p>Abilita i siti selezionati o deseleziona quelli che vuoi escludere.</p>}
                 {partNumbers.length <= 1 && suppliers.some(id => SUPPLIERS[id].foreground) && (
@@ -534,7 +538,7 @@ export default function SearchClient() {
               <p>{!chrome.version || !atLeastVersion(chrome.version, WINDOW_VERSION)
                 ? `La finestra separata richiede l’estensione ${WINDOW_VERSION} o successiva.`
                 : separateWindow
-                  ? "Continua a lavorare qui. Chiudendo la finestra separata o la scheda di avanzamento interrompi il batch."
+                  ? "Continua a lavorare qui. Se chiudi la finestra separata o ricarichi la scheda di avanzamento interrompi il batch."
                   : "Le schede dei fornitori si aprono qui in background."}</p>
             </fieldset>
           )}
@@ -563,7 +567,7 @@ export default function SearchClient() {
           </div>
           <p className={styles.inputHint} id="search-hint" role="status">
             {partNumbers.length > 0 && issue ? issue : METHODS[method].batch
-              ? `Un codice per riga, massimo ${MAX_BATCH_CODES}. I duplicati identici vengono cercati una sola volta.`
+              ? `Un codice per riga, massimo ${batchLimit(method, chrome.version)}. I duplicati identici vengono cercati una sola volta.`
               : "Un solo codice. Per la ricerca multipla seleziona Playwright."}
           </p>
         </form>
@@ -689,11 +693,13 @@ export default function SearchClient() {
         </div>
       )}
       {error && <div className={`${styles.notice} ${styles.error}`} role="alert">{error}</div>}
-      {chromeJob.error && <div className={`${styles.notice} ${styles.error}`} role="alert">{chromeJob.error}</div>}
+      {chromeJob.error && <div className={`${styles.notice} ${styles.error}`} role="alert">{chromeJob.error}
+        {chromeJob.disconnected && <button type="button" disabled={busy} onClick={chromeJob.retry}>Riconnetti ricerca</button>}
+      </div>}
       {response && <SearchResponseBlock response={response} />}
       {isChrome && chromeJob.batch && (
-        <ChromeBatchResults key={chromeJob.batch.batchId} batch={chromeJob.batch}
-          changing={chromeJob.changing || loading} change={chromeJob.change}
+        <ChromeBatchResults key={chromeJob.batch.batchId} batch={chromeJob.batch} version={chromeJob.version}
+          changing={chromeJob.changing || chromeJob.disconnected || loading || Boolean(enabling)} change={chromeJob.change}
           renderResult={result => <SupplierResultBlock key={result.supplier} supplierResult={result} />} />
       )}
       {batchJob && batchJob.responses.length > 0 && (
