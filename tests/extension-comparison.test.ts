@@ -1,14 +1,14 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
-  accessReply, accessRequest, comparisonLookupId, validateAccessReply, validateAccessRequest,
+  accessReply, accessRequest, comparisonLookupId, sessionReply, validateAccessReply, validateAccessRequest, validateSessionReply,
 } from "../lib/extension/access-protocol";
-import { type ChromeExternalRuntime } from "../lib/extension/client";
+import { checkChromeSession, type ChromeExternalRuntime } from "../lib/extension/client";
 import { errezetaLookupReply } from "../lib/extension/errezeta-protocol";
 import { granitLookupReply } from "../lib/extension/granit-protocol";
 import { krampLookupReply } from "../lib/extension/kramp-protocol";
 import { tecnoGardenLookupReply } from "../lib/extension/tecnogarden-protocol";
-import { COMPARISON_VERSION as version, SUPPLIER_IDS } from "../lib/providers/capabilities";
+import { COMPARISON_VERSION as version, SUPPLIER_IDS, UNIFIED_VERSION } from "../lib/providers/capabilities";
 import { resultHeading } from "../lib/providers/outcomes";
 import { executeSearch } from "../lib/providers/search";
 
@@ -24,7 +24,8 @@ test("site permission and comparison messages accept only exact, bounded operati
   const grant = accessRequest({ type: "AUTHORIZE_COMPARISON", suppliers: SUPPLIER_IDS, partNumber: query }, "compare");
   const check = accessRequest({ type: "CHECK_SUPPLIER_PERMISSION", supplier: "granit" }, "check");
   const enable = accessRequest({ type: "ENABLE_SUPPLIER", supplier: "kramp" }, "enable");
-  for (const request of [grant, check, enable]) {
+  const probe = accessRequest({ type: "CHECK_SESSION", supplier: "granit" }, "probe");
+  for (const request of [grant, check, enable, probe]) {
     assert.deepEqual(validateAccessRequest(request, app), { ok: true, request });
     for (const sender of [{ ...app, origin: undefined }, { ...app, frameId: 1 }, { ...app, url: origin + "1/" }]) {
       assert.equal(validateAccessRequest(request, sender).ok, false);
@@ -34,6 +35,7 @@ test("site permission and comparison messages accept only exact, bounded operati
     }
   }
   for (const message of [
+    { ...probe, supplier: "other" }, { ...probe, partNumber: query },
     { ...check, supplier: "__proto__" }, { ...enable, supplier: "unregistered" }, { ...grant, partNumber: ".." },
     { ...grant, partNumber: "123\n456" }, { ...grant, suppliers: ["kramp", "kramp"] },
     { ...grant, suppliers: ["kramp", "invalid"] }, { ...grant, suppliers: ["granit"] },
@@ -120,4 +122,27 @@ test("wrong version and mismatched supplier replies fail individually with no al
   assert.deepEqual(response.results.map(item => item.diagnostics?.[0].code), [
     "extension_invalid_reply", "extension_invalid_reply", "session_expired",
   ]);
+});
+
+test("session checks are versioned and return only a correlated supplier status", async t => {
+  const reply = sessionReply("check", UNIFIED_VERSION, "tecnogarden", "login_required");
+  assert.equal(validateSessionReply(reply, "check", UNIFIED_VERSION, "tecnogarden"), "login_required");
+  for (const extra of [{ requestId: "other" }, { extensionVersion: version }, { supplier: "granit" }, { protocolVersion: 2 },
+    { url: origin }, { account: "private" }, { status: "ok" }, { type: "ACCESS_RESULT" }]) {
+    assert.equal(validateSessionReply({ ...reply, ...extra }, "check", UNIFIED_VERSION, "tecnogarden"), undefined);
+  }
+  let calls = 0;
+  const runtime: ChromeExternalRuntime = {
+    sendMessage(_extension, message, done) {
+      calls++;
+      const { requestId } = message as { requestId: string };
+      assert.deepEqual(message, accessRequest({ type: "CHECK_SESSION", supplier: "kramp" }, requestId));
+      done(sessionReply(requestId, UNIFIED_VERSION, "kramp", "unknown"));
+    },
+  };
+  Object.assign(globalThis, { chrome: { runtime } });
+  t.after(() => Reflect.deleteProperty(globalThis, "chrome"));
+  await assert.rejects(checkChromeSession("kramp", "0.8.1"), /Aggiorna/);
+  assert.equal(await checkChromeSession("kramp", UNIFIED_VERSION), "unknown");
+  assert.equal(calls, 1);
 });

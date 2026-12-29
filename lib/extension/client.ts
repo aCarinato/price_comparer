@@ -25,9 +25,9 @@ import { errezetaSearchResponse } from "./errezeta-result";
 import { KRAMP_REPLY_TIMEOUT_MS, isKrampPartNumber, krampLookupRequest, validateKrampLookupReply } from "./kramp-protocol";
 import { krampSearchResponse } from "./kramp-result";
 import type { DisplaySupplierLookupResult, ResultSupplierId, SearchResponse } from "../suppliers/types";
-import { atLeastVersion, BATCH_VERSION, COMPARISON_VERSION, LOGIN_RETRY_VERSION, SUPPLIERS, supplierAvailability } from "../providers/capabilities";
+import { atLeastVersion, BATCH_VERSION, COMPARISON_VERSION, granitBatchIssue, LOGIN_RETRY_VERSION, SUPPLIERS, UNIFIED_VERSION, supplierAvailability } from "../providers/capabilities";
 import { batchRequest, validateBatchReply, type BatchOperation, type ChromeBatchView } from "./batch-protocol";
-import { accessRequest, comparisonLookupId, validateAccessReply, type AccessOperation } from "./access-protocol";
+import { accessRequest, comparisonLookupId, validateAccessReply, validateSessionReply, type AccessOperation } from "./access-protocol";
 
 export interface ChromeExternalRuntime {
   lastError?: { message?: string };
@@ -118,6 +118,18 @@ export async function chromeAccess(operation: AccessOperation, version: string, 
   return granted;
 }
 
+export async function checkChromeSession(supplier: ResultSupplierId, version: string) {
+  if (!atLeastVersion(version, UNIFIED_VERSION)) throw new Error(`Aggiorna l’estensione alla versione ${UNIFIED_VERSION}.`);
+  const runtime = installedRuntime();
+  if (!runtime) throw new ChromeRequestError("extension_unavailable", UNAVAILABLE_MESSAGE);
+  const requestId = newRequestId();
+  const reply = await sendToChrome(runtime, accessRequest({ type: "CHECK_SESSION", supplier }, requestId),
+    17_000, "Verifica dell’accesso scaduta.");
+  const status = validateSessionReply(reply, requestId, version, supplier);
+  if (!status) throw invalidReply();
+  return status;
+}
+
 export async function authorizeComparison(partNumber: string, suppliers: ResultSupplierId[], version: string) {
   const requestId = newRequestId();
   const granted = await chromeAccess({ type: "AUTHORIZE_COMPARISON", suppliers, partNumber }, version, requestId);
@@ -136,13 +148,20 @@ export async function chromeBatch(operation: BatchOperation & { type: "GET_BATCH
 export async function chromeBatch(operation: BatchOperation, version: string): Promise<ChromeBatchView>;
 export async function chromeBatch(operation: BatchOperation, version: string): Promise<ChromeBatchView | true | null> {
   if (!atLeastVersion(version, BATCH_VERSION)) throw new Error(`Aggiorna l’estensione alla versione ${BATCH_VERSION}.`);
+  if (operation.type === "START_SINGLE" && !atLeastVersion(version, UNIFIED_VERSION)) {
+    throw new Error(`Aggiorna l’estensione alla versione ${UNIFIED_VERSION}.`);
+  }
+  if (operation.type === "START_BATCH" && operation.suppliers.includes("granit")) {
+    const issue = granitBatchIssue(version, operation.executionMode === "separate");
+    if (issue) throw new Error(issue);
+  }
   if (operation.type === "RETRY_LOGIN_TASK" && !atLeastVersion(version, LOGIN_RETRY_VERSION)) {
     throw new Error(`Per riprovare una ricerca aggiorna l’estensione alla versione ${LOGIN_RETRY_VERSION}.`);
   }
   const runtime = installedRuntime();
   if (!runtime) throw new ChromeRequestError("extension_unavailable", UNAVAILABLE_MESSAGE);
   const requestId = newRequestId();
-  const start = operation.type === "START_BATCH" || operation.type === "RESUME_BATCH" || operation.type === "RETRY_LOGIN_TASK";
+  const start = operation.type === "START_SINGLE" || operation.type === "START_BATCH" || operation.type === "RESUME_BATCH" || operation.type === "RETRY_LOGIN_TASK";
   const reply = await sendToChrome(runtime, batchRequest(operation, requestId), start ? 35_000 : 5_000,
     "L’estensione non ha risposto in tempo. Verifica lo stato del batch.");
   const result = validateBatchReply(reply, operation, requestId, version);

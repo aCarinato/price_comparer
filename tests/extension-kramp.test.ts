@@ -52,11 +52,16 @@ test("Kramp requires canonical catalogue and image URLs and bounded price-labell
   const outcome = { status: "collected" as const, candidateCount: 1, durationMs: 1200, products: [fixture] };
   const reply = krampLookupReply(requestId, "0.5.0", outcome);
   assert.deepEqual(validateKrampLookupReply(reply, requestId), outcome);
+  const promo = { ...outcome, products: [{ ...fixture, promotion: true as const }] };
+  assert.deepEqual(validateKrampLookupReply({ ...reply, outcome: promo }, requestId), promo);
+  assert.equal(krampSearchResponse(query, promo, now, now).results[0].offers[0].promotion, true);
   assert.equal(validateKrampLookupReply(reply, "old-request"), undefined);
   assert.equal(validateKrampLookupReply({ ...reply, protocolVersion: 2 }, requestId), undefined);
   assert.equal(validateKrampLookupReply({ ...reply, outcome: { ...outcome, status: "access_restricted" } }, requestId), undefined);
   assert.equal(validateKrampLookupReply({ ...reply, outcome: { ...outcome, products: Array(51).fill(fixture) } }, requestId), undefined);
   for (const product of [
+    { ...fixture, promotion: "true" }, { ...fixture, promotion: false },
+    { url: fixture.url, supplierArticleCode: "1", description: "Test", promotion: true },
     { ...fixture, url: `${fixture.url}?opaque=example` }, { ...fixture, imageUrl: "https://another.test/image.jpg" },
     { ...fixture, customerPriceLabel: "Quantità 6" }, { ...fixture, customerPriceLabel: "Lordo 23,45 €" },
     { ...fixture, description: "a".repeat(401) }, { ...fixture, session: "example" },

@@ -50,7 +50,8 @@ function homeFixture(scenario) {
 }
 
 function commercialFixture(scenario) {
-  const delayed = scenario === "late-commercial";
+  const delayed = scenario.endsWith("late-commercial");
+  const delay = scenario === "foreground-late-commercial" ? 4_500 : 1_600;
   const prices = `<div><strong>14,50 €</strong><span>Lordo</span><strong>10,25 €</strong><span>Netto</span></div>
     <div><span>UP: Conf.,</span><span>Unità di vendita: 6</span><span>IVA e trasporto esclusi</span></div>
     <div><span>fornibile da subito - a magazzino</span></div>`;
@@ -66,7 +67,7 @@ function commercialFixture(scenario) {
       </div>
       <div class="commercial">${delayed ? "" : prices}</div>
     </article>
-    ${delayed ? `<script>setTimeout(() => {document.querySelector(".commercial").innerHTML = ${JSON.stringify(prices)}}, 1600)</script>` : `
+    ${delayed ? `<script>setTimeout(() => {document.querySelector(".commercial").innerHTML = ${JSON.stringify(prices)}}, ${delay})</script>` : `
       <article>
         <div><h2>Ventola 280 mm</h2><div>Codice: <span>GR-287 000042</span></div>
           <div>Rif. orig.:<div>AB 123-CD, ${query}</div></div></div>
@@ -133,6 +134,9 @@ function alternativeFixture(original, showDirectHeading) {
 
 function searchFixture(scenario) {
   if (scenario === "restricted-result" || scenario === "foreground-restricted") return account + restriction;
+  if (scenario === "foreground-late-restriction") {
+    return missingPriceFixture(false) + `<script>setTimeout(() => {document.title = "Verifica di sicurezza"}, 3500)</script>`;
+  }
   if (scenario === "unverified-result") return '<header><button>Il Mio GRANIT</button></header>';
   if (scenario === "foreground-query-changed") {
     return visibilityFixture(true) + '<script>history.replaceState(null, "", "/e/search?q=another-reference")</script>';
@@ -153,7 +157,7 @@ function searchFixture(scenario) {
   }
   if (scenario === "foreground-alternatives") return alternativeFixture(queryWithAlternative, false);
   if (scenario === "alternative-mismatch") return alternativeFixture("3506150", true);
-  if (scenario === "wrapped-commercial" || scenario === "late-commercial") return commercialFixture(scenario);
+  if (scenario === "wrapped-commercial" || scenario.endsWith("late-commercial")) return commercialFixture(scenario);
   if (["commercial-markup", "commercial-absent", "foreground-commercial-absent"].includes(scenario)) {
     return missingPriceFixture(scenario === "commercial-markup");
   }
@@ -283,6 +287,10 @@ async function browserFixture(extensionPath, testCases) {
       const visits = visited.slice(visitsBefore);
       assert.equal(reply.outcome?.status, expected, JSON.stringify({ reply, visits }));
       assert.equal(reply.outcome?.tabReleaseReason, releaseReason);
+      if (mode === "foreground-late-commercial") {
+        assert.equal(reply.outcome.products[0]?.customerPriceLabel, "10,25 €");
+        assert.equal(diagnostics.length, diagnosticsBefore);
+      }
       for (const existing of pagesBefore) assert.ok(!existing.isClosed(), "existing tabs stay open");
       const lookupTabs = context.pages().filter(open => !pagesBefore.has(open));
       if (expected === "tab_released" || mode === "foreground-commercial-absent") {
@@ -341,7 +349,7 @@ async function browserFixture(extensionPath, testCases) {
           packLabel: "UP: Pz.,Unità di vendita: 1",
           availabilityText: "fornibile da subito - a magazzino",
         })));
-      } else if (mode === "wrapped-commercial" || mode === "late-commercial") {
+      } else if (mode === "wrapped-commercial" || mode.endsWith("late-commercial")) {
         assert.deepEqual(visits, [homePath, searchPath]);
         const [pack, onRequest, discontinued] = reply.outcome.products;
         assert.deepEqual(pack, {
@@ -457,6 +465,8 @@ try {
     ["results", "collected"],
     ["wrapped-commercial", "collected"],
     ["late-commercial", "collected"],
+    ["foreground-late-commercial", "collected"],
+    ["foreground-late-restriction", "access_restricted"],
     ["commercial-markup", "collected"],
     ["commercial-absent", "collected"],
     ["background-commercial", "collected"],

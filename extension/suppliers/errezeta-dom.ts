@@ -53,6 +53,7 @@ export function errezetaDom(options: ErrezetaDomOptions): ErrezetaDomRead {
       firstVisible(document, 'iframe[src*="challenges.cloudflare.com"], iframe[title*="captcha" i], .cf-turnstile, #challenge-stage, .g-recaptcha')) {
     return { kind: "restricted" };
   }
+  if (status === 401) return { kind: "login_required" };
   if (location.pathname.replace(/\/$/, "") === "/login" || firstVisible(document, 'input[type="password"]')) {
     return { kind: "login_required" };
   }

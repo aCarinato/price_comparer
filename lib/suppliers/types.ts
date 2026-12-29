@@ -30,6 +30,7 @@ export interface Offer {
   matchKind: MatchKind;
   listPrice?: Money;
   customerPrice?: Money;
+  promotion?: true;
   vatTreatment: VatTreatment;
   vatLabel: string;
   packQuantity?: number;

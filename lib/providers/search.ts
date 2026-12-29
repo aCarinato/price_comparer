@@ -5,7 +5,7 @@ import { isValidPartNumber } from "../search-input";
 import type {
   AgentModel, BatchSearchJob, DisplaySupplierLookupResult, ResultSupplierId, SearchResponse,
 } from "../suppliers/types";
-import { atLeastVersion, batchLimit, BATCH_VERSION, COMPARISON_VERSION, METHODS, WINDOW_VERSION, supportsMethod, supplierAvailability, type ExecutionMethod } from "./capabilities";
+import { atLeastVersion, batchLimit, BATCH_VERSION, COMPARISON_VERSION, granitBatchIssue, METHODS, UNIFIED_VERSION, WINDOW_VERSION, supportsMethod, supplierAvailability, type ExecutionMethod } from "./capabilities";
 import { failedLookup } from "./outcomes";
 
 interface SearchInput {
@@ -21,22 +21,25 @@ export function searchIssue({ method, suppliers, partNumbers, extensionVersion, 
   if (!Object.hasOwn(METHODS, method)) return "Metodo di ricerca non supportato.";
   if (!partNumbers.length) return "Inserisci almeno un codice prodotto.";
   if (partNumbers.length > 1 && !METHODS[method].batch) return "Per più codici seleziona Playwright o lascia un solo codice.";
-  const limit = batchLimit(method, extensionVersion);
+  const limit = batchLimit(method, extensionVersion, suppliers);
   if (partNumbers.length > limit) return `Puoi cercare al massimo ${limit} codici per volta.`;
   if (!partNumbers.every(isValidPartNumber)) return "Inserisci codici validi di massimo 64 caratteri.";
+  if (method === "chrome_extension" && !extensionVersion) return "Collega l’estensione Chrome per avviare la ricerca.";
   if (method === "chrome_extension" && partNumbers.length > 1) {
     if (separateWindow && extensionVersion && !atLeastVersion(extensionVersion, WINDOW_VERSION)) {
       return `Per la finestra separata aggiorna l’estensione alla versione ${WINDOW_VERSION} o scegli la finestra attuale.`;
     }
-    if (suppliers.includes("granit")) return "Granit richiede il primo piano per un solo codice. Deselezionalo per il batch o scegli Playwright per gli altri fornitori.";
+    if (suppliers.includes("granit")) {
+      const issue = granitBatchIssue(extensionVersion, separateWindow);
+      if (issue) return issue;
+    }
     if (extensionVersion && !atLeastVersion(extensionVersion, BATCH_VERSION)) {
       return `Per più codici aggiorna l’estensione alla versione ${BATCH_VERSION} o successiva.`;
     }
   }
-  if (method === "chrome_extension" && !extensionVersion) return "Collega l’estensione Chrome per avviare la ricerca.";
   if (!suppliers.length) return "Seleziona almeno un fornitore disponibile.";
   if (new Set(suppliers).size !== suppliers.length ||
-      !suppliers.every(id => supportsMethod(id, method, partNumbers.length > 1))) {
+      !suppliers.every(id => supportsMethod(id, method, partNumbers.length > 1, separateWindow))) {
     return "Fornitori non validi per il metodo selezionato.";
   }
   if (method === "chrome_extension" && extensionVersion) {
@@ -114,13 +117,14 @@ export async function executeSearch(input: SearchInput, onProgress?: Progress): 
   if (input.method === "chrome_extension") input = { ...input, partNumbers: [...new Set(input.partNumbers)] };
   const issue = searchIssue(input);
   if (issue) throw new Error(issue);
-  if (input.partNumbers.length > 1) {
+  const singleChrome = input.method === "chrome_extension" && input.partNumbers.length === 1 &&
+    input.extensionVersion && atLeastVersion(input.extensionVersion, UNIFIED_VERSION);
+  if (input.partNumbers.length > 1 || singleChrome) {
     const { method, partNumbers, suppliers } = input;
     if (method === "chrome_extension") {
-      const selection = batchSelection(partNumbers, suppliers);
+      const selection = batchSelection(partNumbers, suppliers, undefined, input.separateWindow ? "separate" : undefined);
       if (!selection || !input.extensionVersion) throw new Error("Selezione non valida per il batch Chrome.");
-      if (input.separateWindow) selection.executionMode = "separate";
-      return chromeBatch({ type: "START_BATCH", ...selection }, input.extensionVersion);
+      return chromeBatch({ type: singleChrome ? "START_SINGLE" : "START_BATCH", ...selection }, input.extensionVersion);
     }
     return batchRequest("POST", undefined, JSON.stringify({ method, partNumbers, suppliers }));
   }

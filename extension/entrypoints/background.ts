@@ -2,7 +2,7 @@ import { browser, type Browser } from "wxt/browser";
 import { defineBackground } from "wxt/utils/define-background";
 import { BATCH_COMMANDS, batchReply, unchangedReply, validateBatchRequest } from "../../lib/extension/batch-protocol";
 import { createBatchScheduler } from "../batch/runtime";
-import { accessReply, comparisonLookupId, validateAccessRequest } from "../../lib/extension/access-protocol";
+import { accessReply, comparisonLookupId, sessionReply, validateAccessRequest, type SessionStatus } from "../../lib/extension/access-protocol";
 import type { ResultSupplierId } from "../../lib/suppliers/types";
 import { isRecord, protocolErrorResponse, respondToExternalMessage } from "../../lib/extension/protocol";
 import {
@@ -30,6 +30,7 @@ import {
   type TecnoGardenLookupStatus,
 } from "../../lib/extension/tecnogarden-protocol";
 import { collectTecnoGarden, tecnoGardenPermissions } from "../suppliers/tecnogarden";
+import { checkSession } from "../suppliers/session";
 import { collectGranit, granitPermissions } from "../suppliers/granit";
 import { collectErrezeta, errezetaPermissions } from "../suppliers/errezeta";
 import { collectKramp, krampPermissions } from "../suppliers/kramp";
@@ -62,6 +63,7 @@ export default defineBackground(() => {
   if (import.meta.env.MODE !== "pilot") return;
   const { scheduler: batches, onOwnerPoll } = createBatchScheduler();
   const recentRequests = new Set<string>();
+  const checking = new Set<ResultSupplierId>();
   let lookupActive = false;
   // Only the initiating document may spend these single-use IDs, for this reference.
   // Discard the grant if the app stops sending lookups or the worker restarts.
@@ -97,7 +99,7 @@ export default defineBackground(() => {
       }
       // A refreshed document in the same tab can read or stop this batch, never add tasks.
       const owner = { origin, tabId, windowId };
-      if (request.type !== "START_BATCH" && request.type !== "RESUME_BATCH" && request.type !== "RETRY_LOGIN_TASK") {
+      if (request.type !== "START_SINGLE" && request.type !== "START_BATCH" && request.type !== "RESUME_BATCH" && request.type !== "RETRY_LOGIN_TASK") {
         void batches.control(owner, request.batchId, request.type).then(batch => {
           if (batch === undefined) deny();
           else {
@@ -109,7 +111,7 @@ export default defineBackground(() => {
         }, deny);
         return true;
       }
-      if (lookupActive || comparison || batches.busy || recentRequests.has(request.requestId)) {
+      if (checking.size || lookupActive || comparison || batches.busy || recentRequests.has(request.requestId)) {
         deny();
         return false;
       }
@@ -134,7 +136,7 @@ export default defineBackground(() => {
       return true;
     }
 
-    if (isRecord(message) && (message.type === "CHECK_SUPPLIER_PERMISSION" ||
+    if (isRecord(message) && (message.type === "CHECK_SESSION" || message.type === "CHECK_SUPPLIER_PERMISSION" ||
         message.type === "ENABLE_SUPPLIER" || message.type === "AUTHORIZE_COMPARISON")) {
       const validation = validateAccessRequest(message, sender);
       if (!validation.ok) {
@@ -149,7 +151,30 @@ export default defineBackground(() => {
       }
       const tabId = sender.tab?.id;
       const documentId = sender.documentId;
-      if (lookupActive || batches.busy || comparison || recentRequests.has(request.requestId) || !documentId || tabId === undefined) {
+      if (request.type === "CHECK_SESSION") {
+        const { supplier, requestId } = request;
+        const windowId = sender.tab?.windowId;
+        const respond = (status: SessionStatus) => sendResponse(sessionReply(requestId, version, supplier, status));
+        if (!documentId || tabId === undefined || windowId === undefined || sender.tab?.incognito ||
+            checking.has(supplier) || lookupActive || comparison || batches.busy || recentRequests.has(requestId)) {
+          respond("unavailable");
+          return false;
+        }
+        remember(requestId);
+        checking.add(supplier);
+        // Keep the initiating click. A session check cannot request a new site grant.
+        void Promise.all([requestSupplierAccess({ permissions: ["scripting"] }, 2_000), batches.ready])
+          .then(async ([gesture]): Promise<SessionStatus> => {
+            if (!gesture || batches.busy) return "unavailable";
+            if (!await browser.permissions.contains(permissionsFor[supplier]())) return "permission_denied";
+            const owner = await browser.tabs.get(tabId);
+            if (owner.windowId !== windowId || owner.incognito) return "unavailable";
+            return checkSession(supplier, windowId, tabId);
+          }).catch(() => "unavailable" as const)
+          .finally(() => checking.delete(supplier)).then(respond);
+        return true;
+      }
+      if (checking.size || lookupActive || batches.busy || comparison || recentRequests.has(request.requestId) || !documentId || tabId === undefined) {
         reply(false);
         return false;
       }
@@ -188,7 +213,7 @@ export default defineBackground(() => {
       collect: () => Promise<unknown>,
     ) {
       const { requestId } = request;
-      if (lookupActive || batches.busy || recentRequests.has(requestId)) {
+      if (checking.size || lookupActive || batches.busy || recentRequests.has(requestId)) {
         sendResponse(emptyResult("busy"));
         return false;
       }

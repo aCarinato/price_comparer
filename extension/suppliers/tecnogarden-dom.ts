@@ -11,7 +11,7 @@ export interface TecnoGardenDomOptions {
   candidateLimit: number;
 }
 
-export type TecnoGardenDomAction = { type: "read" } | { type: "submit"; query: string } | { type: "reveal" };
+export type TecnoGardenDomAction = { type: "read" | "session" } | { type: "submit"; query: string } | { type: "reveal" };
 
 export type TecnoGardenPage = {
   kind: "page";
@@ -24,7 +24,7 @@ export type TecnoGardenPage = {
 };
 
 export type TecnoGardenDomResult = TecnoGardenPage | {
-  kind: "moved" | "loading" | "restricted" | "submitted" | "revealed" | "control_missing";
+  kind: "home" | "access_unverified" | "moved" | "loading" | "restricted" | "submitted" | "revealed" | "control_missing";
 } | {
   kind: "login_required";
   signal: "login_form" | "login_link";
@@ -52,6 +52,15 @@ export function tecnoGardenDom(
     firstVisible(document, 'iframe[src*="challenges.cloudflare.com"], iframe[title*="captcha" i], .g-recaptcha')
   ) return { kind: "restricted" };
 
+  if (action.type === "session") {
+    const status = (performance.getEntriesByType("navigation")[0] as PerformanceNavigationTiming | undefined)?.responseStatus;
+    if (status === 403 || status === 429 || /just a moment|checking your browser|verifica di sicurezza/i.test(document.title) ||
+        firstVisible(document, ".cf-turnstile, #challenge-stage, form#challenge-form")) return { kind: "restricted" };
+    if (status === 401 || firstVisible(document, 'input[type="password"]')) {
+      return { kind: "login_required", signal: "login_form" };
+    }
+  }
+
   // Return before any interaction. Never read credentials or click a login control.
   if (firstVisible(document, 'input[name="username"], input[placeholder*="codice utente" i]')) {
     return { kind: "login_required", signal: "login_form" };
@@ -59,6 +68,38 @@ export function tecnoGardenDom(
   if (Array.from(document.querySelectorAll<HTMLElement>("a, button")).some(
     element => /^accedi$/i.test(clean(element.innerText)) && visible(element),
   )) return { kind: "login_required", signal: "login_link" };
+
+  if (action.type === "session") {
+    const logout = (label: string | null) => /^(?:esci|log ?out|disconnetti)$/i.test(clean(label));
+    const shown = (element: HTMLElement) => visible(element) &&
+      element.checkVisibility({ opacityProperty: true }) && !element.closest('[aria-hidden="true"]');
+    // A submit button displays its value. Never inspect values of editable inputs.
+    const controls = 'a, button, [role="button"], [role="link"], [onclick], .btn, ' +
+      'input[type="submit"], input[type="button"], input[type="image"]';
+    for (const control of document.querySelectorAll<HTMLElement>(controls)) {
+      if (!shown(control)) continue;
+      if (logout(control.getAttribute("aria-label")) || logout(control.title)) return { kind: "home" };
+      if (control instanceof HTMLInputElement) {
+        if (control.type === "image" && logout(control.alt)) return { kind: "home" };
+        if ((control.type === "submit" || control.type === "button") && logout(control.value)) return { kind: "home" };
+      } else if (logout(control.innerText)) return { kind: "home" };
+    }
+
+    // The header can render LOGOUT beside the account name inside a single wrapper.
+    // Match the standalone label, never a mention of logout in catalogue or help text.
+    const header = 'header, nav, [role="banner"], [role="navigation"], [class*="header" i], [id*="header" i]';
+    const toolbar = firstVisible(document, options.searchSelector) && /\blistino\b/i.test(bodyText);
+    const text = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+    for (let node = text.nextNode(); node; node = text.nextNode()) {
+      if (!/^\s*log\s*out\s*$/i.test(node.nodeValue ?? "")) continue;
+      const parent = node.parentElement;
+      if (!parent || !shown(parent)) continue;
+      if (parent.closest(header + ", " + controls)) return { kind: "home" };
+      // Some layouts use plain divs for the search, LISTINO and LOGOUT toolbar.
+      if (toolbar && logout(parent.innerText) && !parent.closest("main, article, footer")) return { kind: "home" };
+    }
+    return { kind: "access_unverified" };
+  }
 
   const dismissWelcome = () => {
     const close = firstVisible<HTMLElement>(

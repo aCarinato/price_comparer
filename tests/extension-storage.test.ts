@@ -77,12 +77,13 @@ function pilot(separate: boolean, count: number) {
     save: async (run?: StoredRun) => { stored = run; },
     windows: {
       open: async () => ({ windowId: 3, progressTabId: 4, documentId: "progress" }),
-      verify: async () => true, close: async () => {},
+      verify: async () => true, canStartForeground: async () => true, close: async () => {},
     },
     lookup(task: BatchTask, windowId: number) {
       assert.equal(windowId, separate ? 3 : owner.windowId);
       assert.ok(!active.has(task.supplier) && !calls.has(task.id));
-      assert.ok(time - (last.get(task.supplier) ?? 0) >= SUPPLIERS[task.supplier].chromeBatchDelayMs);
+      const delay = SUPPLIERS[task.supplier].chromeBatchDelayMs;
+      assert.ok(delay !== null && time - (last.get(task.supplier) ?? 0) >= delay);
       calls.add(task.id);
       return new Promise(resolve => {
         active.set(task.supplier, () => {

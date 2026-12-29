@@ -37,6 +37,8 @@ async function refresh() {
   }
   connected = true;
   const { total, pending, running, completed, suspended } = state.counts;
+  intro.textContent = state.suppliers.some(s => s.name === "Granit" && (s.counts.running || s.counts.pending))
+    ? "Chrome seleziona Granit per ogni codice. Lascia questa finestra visibile senza cambiare scheda." : originalIntro;
   bar.max = total;
   bar.value = total - pending - running - suspended;
   document.querySelector("#total")!.textContent = `${bar.value} di ${total} ricerche concluse · ${completed} completate`;

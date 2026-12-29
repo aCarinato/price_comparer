@@ -38,6 +38,7 @@ export interface SupplierLoginPublicState {
   startedAt?: string;
   completedAt?: string;
   lastVerifiedAt?: string;
+  lastVerificationSource?: "check" | "search";
 }
 
 type SupplierLoginState = Omit<SupplierLoginPublicState, "configured">;
@@ -293,6 +294,7 @@ async function validateStoredSession(supplier: SupplierId): Promise<void> {
             ? "Sessione scaduta. È necessario accedere di nuovo."
             : "Verifica non conclusiva. Riprova oppure accedi di nuovo.",
       lastVerifiedAt: new Date().toISOString(),
+      lastVerificationSource: "check",
     });
   } catch {
     updateState(supplier, {
@@ -300,6 +302,7 @@ async function validateStoredSession(supplier: SupplierId): Promise<void> {
       validity: "unknown",
       message: "Impossibile verificare la sessione in questo momento.",
       lastVerifiedAt: new Date().toISOString(),
+      lastVerificationSource: "check",
     });
   } finally {
     state.validatingSuppliers.delete(supplier);
@@ -352,6 +355,7 @@ async function runLogin(supplier: SupplierId): Promise<void> {
       message: "Sessione verificata e salvata localmente.",
       completedAt: new Date().toISOString(),
       lastVerifiedAt: new Date().toISOString(),
+      lastVerificationSource: "check",
     });
   } catch (error) {
     const message = error instanceof Error ? error.message : "Accesso non completato.";
@@ -427,6 +431,7 @@ export function markSupplierSessionExpired(supplier: SupplierId): void {
     validity: "expired",
     message: "Sessione scaduta. È necessario accedere di nuovo.",
     lastVerifiedAt: new Date().toISOString(),
+    lastVerificationSource: "search",
   });
 }
 
@@ -436,6 +441,7 @@ export function markSupplierSessionValid(supplier: SupplierId): void {
     validity: "valid",
     message: "Accesso attivo. Confermato dall'ultima ricerca.",
     lastVerifiedAt: new Date().toISOString(),
+    lastVerificationSource: "search",
   });
 }
 

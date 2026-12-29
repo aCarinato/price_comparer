@@ -1,6 +1,8 @@
 import { browser } from "wxt/browser";
 import { taskRequestId, unfinished, type BatchTask } from "../../lib/extension/batch-protocol";
 import { errezetaLookupReply } from "../../lib/extension/errezeta-protocol";
+import { granitLookupReply } from "../../lib/extension/granit-protocol";
+import { collectGranit, granitPermissions } from "../suppliers/granit";
 import { krampLookupReply } from "../../lib/extension/kramp-protocol";
 import { tecnoGardenLookupReply } from "../../lib/extension/tecnogarden-protocol";
 import { collectErrezeta, errezetaPermissions } from "../suppliers/errezeta";
@@ -16,9 +18,9 @@ const USED = "batchStarts";
 const BLOCKED = "batchWriteFailed";
 // A session-long bounded ledger. Never evict a still-valid authorization ID.
 const MAX_STARTS = 4096;
-const permissions = { tecnogarden: tecnoGardenPermissions, errezeta: errezetaPermissions, kramp: krampPermissions };
+const permissions = { granit: granitPermissions, tecnogarden: tecnoGardenPermissions, errezeta: errezetaPermissions, kramp: krampPermissions };
 
-async function lookup(task: BatchTask, windowId: number, signal: AbortSignal) {
+async function lookup(task: BatchTask, windowId: number, signal: AbortSignal, openerTabId: number) {
   const { query, supplier } = task;
   const id = taskRequestId(task);
   const version = browser.runtime.getManifest().version;
@@ -30,6 +32,10 @@ async function lookup(task: BatchTask, windowId: number, signal: AbortSignal) {
       return tecnoGardenLookupReply(id, version, granted ? await collectTecnoGarden(query, windowId, signal) : denied);
     case "errezeta":
       return errezetaLookupReply(id, version, granted ? await collectErrezeta(query, windowId, signal) : denied);
+    case "granit":
+      return granitLookupReply(id, version, granted ? await collectGranit(query, {
+        windowId, openerTabId, foreground: true, cancellation: signal,
+      }) : denied);
     case "kramp":
       return krampLookupReply(id, version, granted ? await collectKramp(query, windowId, signal) : denied);
   }

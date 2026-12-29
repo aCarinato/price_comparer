@@ -816,3 +816,179 @@ Verification for 0.8.1 passed all 100 root tests, including the 69 extension tes
 **Manual retest passed · 2026-12-29.** The operator confirmed that the Tecno Garden login recovery and individual retry update worked in pilot 0.8.1.
 
 **Phase 8 stops here.** A clean five-code comparison in both modes, the ten-code checks and Windows validation remain open. Phase 9 benchmarking has not started.
+
+## Phase 8B — Single-code searches and session checks, 2026-12-29
+
+**Pilot 0.8.3 · protocol 1.** The operator confirmed one four-supplier run in a separate window with 0.8.2. The operator’s 0.8.3 screenshot confirms **Connesso** for all four suppliers, including Tecno Garden. The remaining desktop cases await manual verification. Phase 9 has not started.
+
+### Behaviour
+
+- One distinct reference uses the same scheduler, per-supplier progress, ownership, cancellation and refresh recovery as multiple references. The app displays each reply immediately and shows the overall offer count when all suppliers have replied. The current window remains the default. Starting another Chrome search replaces the previous saved search, including when the new search has only one reference.
+- The worker accepts `START_SINGLE` for exactly one reference and `START_BATCH` for two or more. Duplicate input lines collapse before dispatch. Up to four suppliers can run in parallel. Granit remains excluded from multiple references. Earlier extension versions keep their previous single-code path.
+- Selecting Chrome with already selected and enabled suppliers, selecting an enabled supplier, or pressing **Ricontrolla** can open temporary background tabs in the app window. The checks use each portal’s fixed home page. No product search, login submission or cookie access is involved. Initial app load, refresh and elapsed time initiate no supplier checks. After granting a new site, use **Verifica**.
+- A `CHECK_SESSION` request identifies one supplier. The reply returns a status with the validated supplier, request and version. A fresh positive check is reused for up to two minutes in the current page. Connected suppliers show the status and time without **Ricontrolla**. Each search checks access again. The reminder to recheck after signing in appears only when a selected supplier reports **Non connesso**. Explicit login or restriction signals can supersede an earlier successful check. An inconclusive page remains unverified. A restriction blocks a new search with that supplier selected. Stop and inspect the portal manually.
+- A single-code Granit search selects its own tab in the chosen window. Other supplier tabs stay in the background. Normal cleanup returns to the opener and removes owned tabs. If all expected prices are missing, the Granit result tab can remain open for inspection. Changing the selected tab in that window during the lookup releases Granit. A selected tab in an unfocused or minimised window may display different commercial data. Multiple references with Granit remain disabled pending desktop evidence.
+- Signing in or verifying a session does not repeat a search. After the run settles, **Riprova ricerca** can replace an eligible login result for one supplier and code. **Riprendi ricerca** still runs only work that never started. Both require the original app tab and account confirmation within 30 minutes from the original start. Clear the saved search before switching accounts.
+
+### Four-supplier desktop report and app changes, 2026-12-29
+
+The operator completed a **Finestra separata** search for `698369` using Chrome pilot 0.8.2. All four searches finished. The screenshots show 17 offers across Tecno Garden (3), Errezeta Garden (2), Kramp (3, partial) and Granit (9). The Kramp result explains the partial overall label. This confirms completion for this run. Commercial accuracy, window focus and minimised Granit behaviour still require separate checks.
+
+The operator confirmed that Granit worked in the separate window. This run exercised one selected Granit tab alongside three background suppliers. The next check for batch support is whether successive Granit lookups keep the correct reference, prices and availability as each new tab becomes active. The earlier minimised five-code run covered only Tecno Garden, Errezeta Garden and Kramp.
+
+The original UI discarded badges after two minutes and showed **Accedi** for every missing or inconclusive check. The app now keeps the last observation with its time and source. **Connesso** requires a confirmed check or evidence from a search. Errezeta Garden, Kramp and Granit check signed-in state during search. Tecno Garden can return a public catalogue, so only a parsed customer price establishes a fresh positive from its results. A timeout alone does not change the last login state. Only **Non connesso** shows **Accedi**. **Esito incerto** and **Accesso bloccato** provide **Apri sito**. Restoring a run uses its observed results and original timestamps. Manual checks apply to the current page and never retry a search.
+
+Single-code searches offer supplier filters with counts and a **Tutti** option. Multiple codes keep their individual summaries. Chrome offers start collapsed with the article, match, availability and customer or net price visible. Expand a row to inspect the full commercial terms and product link. Diagnostics remain visible on failures and available under **Dettagli tecnici** on offers. These app changes work with 0.8.2. The subsequent Tecno Garden fix requires reloading the extension.
+
+### Tecno Garden session check in 0.8.3
+
+The operator saw **Esito incerto** in 0.8.2 while the portal showed **LOGOUT** moments later. The previous check required an exact label inside an anchor or button. An offline form with a visible submit input reproduced the missed login. The screenshots do not establish the portal’s exact markup or when the header appeared.
+
+The session check now accepts visible logout labels on form buttons, custom controls and the account header. A Tecno Garden page with inconclusive evidence gets 3.5 seconds to render the account controls within the existing 12-second limit. Login forms and access restrictions take priority. The extension sends only the session outcome and never clicks the logout control.
+
+The focused offline Chromium suite passed with submit buttons, nested labels, accessible names, a plain toolbar and a delayed logout control. Hidden controls and explanatory text stayed inconclusive. The separate Tecno Garden lookup suite, both manifest checks, lint, type checks and 103 tests also passed.
+
+### Local restart confirmed, 2026-12-29
+
+The previous Next.js test server still held `.next/dev/lock` after it stopped listening on port 3000. Stopping it with `Ctrl+C` in the original terminal released the lock. The operator confirmed that `npm run dev` then worked. Stop test servers started for a check before handing the app back to the operator.
+
+### Manual acceptance checklist
+
+Record the Chrome and OS versions, mode, supplier names, code, status, count and any missing fields. Keep account identifiers and credentials out of the notes. Stop on any challenge or restriction.
+
+1. Save any needed results first. Reloading the extension clears stored runs. Reload the unpacked pilot in `chrome://extensions/` and refresh the original app tab at `http://127.0.0.1:3000/`. Confirm **Estensione connessa**, **Versione 0.8.3** and **Protocollo 1**. If Tecno Garden already shows **LOGOUT**, select it in the app. Expect **Connesso** without a product query or another login.
+2. Select **Chrome Extension** with Tecno Garden, Errezeta Garden and Kramp. Grant missing permissions with **Abilita**. Check the outcome and time for each portal. Only **Non connesso** should show **Accedi**. Check that the temporary tabs close without submitting any code. Deselect and reselect a recently verified supplier. A fresh positive result should be reused. Wait two minutes and confirm the last observation remains visible. With all suppliers connected, check that **Ricontrolla** and the reminder are absent.
+3. Enter only `698369`, select **Finestra separata** and press **Cerca offerte**. Expect three independent tasks. Switch between a supplier and **Tutti**, then expand an offer and check the commercial terms. Refresh the original app tab while they run. Leave the progress page and supplier tabs untouched. Confirm three final outcomes, no duplicates, and cleanup of the work tabs. Check the same search in **Finestra attuale**.
+4. To reproduce the login case, use a test account or a naturally expired session with Tecno Garden signed out. Start the same single-code search. Let the other two suppliers finish. Record their results and retrieval times. Sign in through **Apri Tecno Garden** with the same account. **Ricontrolla** should update only the badge. Check the account confirmation in the result and press **Riprova ricerca**. Only Tecno Garden should run. Verify its new result, unchanged results and timestamps for the other two, and persistence after an app refresh.
+5. Start another single-code search and press **Annulla ricerca** while a supplier is running. Check that completed results remain, outstanding tasks stop and unrelated tabs stay open. Start a new search and check that it replaces the previous results.
+6. Run `698369` with Granit alone in **Finestra attuale**, then in **Finestra separata**. Keep the Granit tab selected. Compare references, gross and net prices, VAT, units and availability with the visible portal, particularly articles `33270302` and `715698369` if offered. Repeat with all four suppliers, first with the separate window visible, then while working in the original window. Optionally compare a minimised run as a separate experiment. Record missing prices or a remaining Granit tab. A complete commercial comparison is required before extending Granit to more codes.
+7. With Granit selected, add a second distinct code and verify that submission is blocked. Deselect Granit and run the five codes below in **Finestra separata**. Check 15 task outcomes, progress across an app refresh and retention of unrelated tabs.
+
+```text
+698369
+35061504
+182004340/1
+182004340/10
+35061508
+```
+
+### Offline verification
+
+The pilot and production builds retain their previous permissions. Type checks, lint, both extension builds with manifest verification, the Next.js build and 103 tests (including 72 extension tests) passed. The focused browser test is `npm run test:search:offline -- --single-only` after both app and pilot builds. Intercepted portal pages cover session evidence, short-lived login controls, a restriction, reuse of recent positive checks, explicit verification, a single foreground Granit task alongside three other suppliers, app refresh, cancellation and login retry without replacing other replies. The app checks also cover repeated inconclusive checks, the login link, restoration of all four badges, advancing the clock by 125 seconds without supplier visits, filtering, keyboard expansion and a 390 px viewport. These fixtures use no live accounts. Desktop focus, actual account sessions, supplier data and Windows behaviour require manual verification.
+
+The full unified search suite, the four offline supplier browser suites and the offline Kramp Playwright suite passed. A repeat Kramp run exposed a race in the fixture when a navigation arrived before Playwright created the frame. The Kramp and Errezeta fixtures now observe tab creation independently, assert a single new tab for each authorized search and check that existing pages never navigate to the supplier. Both affected suites passed again.
+
+## Granit batch pilot 0.8.4
+
+**2026-12-29 · Protocol 1 · Two codes passed on desktop. Five codes completed after resume.** Following the successful single-code comparison, the operator approved an experimental extension of the Phase 8B workflow. This supersedes the earlier single-code limit for Granit in **Finestra separata**. The current window still supports a single Granit code. The other suppliers work in both modes.
+
+### Behaviour and limits
+
+- The app, extension and saved search validation require the separate window for two to ten distinct codes with Granit, including Granit alone. This limit still applies if the other suppliers use the optional 40-code configuration. The pilot adds no permissions.
+- Up to four suppliers run independently. Granit opens one selected tab per code and waits two seconds between lookups. The other three suppliers use background tabs. Chrome returns to the progress tab between Granit codes. The operator reported that the separate window came to the front repeatedly during the batch.
+- Before starting another Granit code, Chrome checks whether the work window is minimised or another tab has replaced the progress tab as the selected tab. In either case it suspends unstarted Granit searches. If all expected prices are missing, the extension retains the partial result and leaves the tab open for inspection. It also suspends further Granit work if it cannot confirm tab cleanup. These pauses allow the other suppliers to finish.
+- Switching away from an active Granit tab in the work window, closing that tab or encountering a restriction stops that supplier. Review those codes manually. The existing login, retry and account continuity rules still apply. **Riprendi ricerca** only starts suspended work in a new window.
+
+### Desktop results, 2026-12-29
+
+The operator reported a successful two-code test. The 16:07 screenshot shows **Ricerca completata** for Granit on `698369`, with net prices and availability visible. A comparison of all fields against the portal remains open.
+
+The five-code **Finestra separata** run used all four suppliers. At 16:09, all 15 searches for Tecno Garden, Errezeta Garden and Kramp had finished. Granit returned nine offers for the first code. The other four Granit searches showed **Sospesa** and had never started. After **Riprendi ricerca**, the 16:10 screenshot showed 20 of 20 completed, zero errors, zero cancellations and zero requiring intervention. The earlier offer counts stayed the same.
+
+| Code | Granit before resume | Granit after resume |
+|---|---|---|
+| `698369` | 9 offers, partial | 9 offers, partial |
+| `35061504` | Suspended | 2 offers, partial |
+| `182004340/1` | Suspended | 7 offers, partial |
+| `182004340/10` | Suspended | No matches |
+| `35061508` | Suspended | 2 offers, partial |
+
+The reminder to close leftover tabs appeared before and after resume. It indicates that the extension could not confirm cleanup somewhere in the batch. One possible cause is a Granit tab retained for inspection when all expected prices were missing. The extension also pauses Granit if it cannot confirm that the window and progress tab are ready for the next code. A partial result alone does not trigger a pause. The screenshots do not identify the exact trigger, and the pricing detail at 16:07 belongs to the earlier test.
+
+**Open issues.** Record the precise suspension reason in a future run and investigate the repeated switches to the work window. An uninterrupted five-code run and a ten-code desktop run remain unverified.
+
+### Desktop check
+
+1. Save any needed results before reloading the unpacked pilot in `chrome://extensions/`. Refresh the app at `http://127.0.0.1:3000` and check for **Versione 0.8.4**. Select **Chrome Extension** and all four suppliers. Verify access. Stop if a portal shows a challenge or restriction.
+2. Paste the first two codes below. **Finestra attuale** should explain why submission is disabled. Choose **Finestra separata** and press **Cerca 2 codici**. Leave the work window visible and let Chrome manage its tabs. Expect eight tasks. Confirm that Granit selects a fresh tab for each code. After the run, compare the references, gross and net prices, VAT, sales units and availability with the portal. For `35061504`, verify the alternative reference if Granit suggests one.
+3. If the two-code comparison passes, repeat with the first five codes, then all ten. Expect 20 and 40 tasks respectively. Refresh the original app tab during the five-code run and check for missing or duplicate results. Confirm that any personal tabs remain open after completion.
+4. On a fresh batch, cancel from the app after Granit has returned one result. Check that the completed result stays available, the unstarted codes remain cancelled and the extension closes its own working tabs. If a separate test leaves Granit codes suspended, inspect any retained tab and close it before confirming the same account and pressing **Riprendi ricerca**.
+
+```text
+698369
+35061504
+182004340/1
+182004340/10
+35061508
+491588
+310090
+310057
+17211ZE7W03
+42411200623
+```
+
+### Offline verification
+
+The app and extension type checks, lint, Next.js build and both extension builds with manifest verification passed. All 109 tests passed, including 78 extension tests. The scheduler checks cover login retry, worker restart, restriction handling, tab loss, independent pacing and rejection of older versions or current-window Granit batches.
+
+The full offline search suite and the Granit browser suite passed. Chromium completed 8, 20 and 40 distinct tasks across four suppliers using intercepted pages in a temporary profile. Each Granit code used a fresh selected tab in the same work window. References, gross and net prices and availability matched the fixtures. The five-code run survived an app refresh. Separate cases verified cancellation, preservation of a personal tab selected between codes, and resuming after inspecting a result with missing prices.
+
+After building the app and unpacked pilot, run `npm run test:search:offline -- --granit-batch-only` for the focused Chromium checks. Confirm focus changes, minimisation, account prices, stock and Windows behaviour separately on desktop.
+
+## Kramp promotional net prices in pilot 0.8.5
+
+**2026-12-29 · Protocol 1 · Both live Chrome searches passed.** For article `698369` the operator initially saw **Non disponibile** in the app. Opening **Netto** on Kramp showed a crossed-out €4.12, a current €3.45 and a 16% saving. **Lordo** was €6.34. These amounts describe the reported case only. The previous reader discarded the whole net field whenever it contained a crossed-out amount.
+
+Chrome and Playwright now share the reader for the results grid and product pricing. They expand **Netto** once per control and wait for an amount. The reader excludes a crossed-out price and recognises the savings caption. Ambiguous amounts and quantity tiers remain unpriced. If the grid has no usable net price, the reader checks the already open product page for the same article code, excluding suggested products. A confirmed promotional price carries a **Promo** badge in the summary and details. Gross price, stock, VAT and price basis remain independent.
+
+All 111 project tests, both type checks, lint, the app build and both extension builds passed. Offline Chromium checks passed for 18 extension scenarios and 7 Playwright scenarios. They covered delayed prices, promotions on the card and the detail page, crossed-out prices without a replacement and access restrictions. The single-code app test verified **Promo** in both views and kept the old amount out of the result.
+
+### Kramp desktop results, 2026-12-29
+
+The operator ran two single-code Chrome searches with Kramp alone in **Finestra separata**. The screenshots at 16:33:24 and 16:33:58 show **Ricerca completata** for both searches, with zero errors, cancellations or tasks requiring intervention. All five offers displayed a net price and stock availability.
+
+| Search code | Kramp article | Net price shown | Promo badge |
+|---|---|---:|---|
+| `698369` | `698369` | €3.45 | Yes |
+| `698369` | `992352` | €7.33 | No |
+| `698369` | `4216WM` | €17.54 | Yes |
+| `35061504` | `FGP013467` | €7.50 | Yes |
+| `35061504` | `1350615040LC` | €17.44 | No |
+
+The three prices missing on 28 December now appear with **Promo**. The €3.45 for `698369` matches the earlier Kramp product screenshot. Both offers for `35061504` still show **Corrispondenza da verificare** for product fit.
+
+### Playwright desktop batch, 2026-12-29
+
+The operator completed **5 of 5 codes** with Tecno Garden, Errezeta Garden and Kramp selected. All three sessions showed active access. Granit was disabled because it requires Chrome Extension. The 16:39:05 screenshot shows **32 offers** across the five codes. Each code was marked **Risultato parziale**, so some data still needed review.
+
+| Search code | Offers across suppliers |
+|---|---:|
+| `698369` | 8 |
+| `35061504` | 5 |
+| `182004340/1` | 9 |
+| `182004340/10` | 3 |
+| `35061508` | 7 |
+
+For `698369`, the 16:38:51 screenshot shows Kramp completed its search in 12.6 seconds with three confirmed results. The exact match was in stock at €6.34 gross and **€3.45 net** with the **Promo** badge. The net price matched both Chrome and the expanded Kramp product page. The screenshots do not establish price agreement for the other articles. This run preceded the Playwright layout change.
+
+### Shared supplier status and results
+
+Playwright and Chrome Extension now use the same [supplier badges](../app/supplier-session.tsx) and [results layout](../app/search-results.tsx). The local Playwright and AI methods share their login controls on the supplier cards. A connected supplier shows the last check or search time without a recheck button. Chrome permissions and browser sessions remain separate.
+
+With one code, use the supplier filters. With multiple codes, expand any number of rows to compare results. Open a product to see its price details or **Dettagli tecnici** to inspect supplier timings. The Playwright batch above represents 15 supplier searches. Playwright publishes all three results together when each code finishes. Chrome updates each supplier independently. Cancelling a Playwright batch keeps the finished codes, and **Cancella risultati Playwright** clears the page.
+
+Run `npm run build` followed by `npm run test:search:offline -- --playwright-only` to check the local UI against simulated API responses. The five-code fixture uses the same inputs as the desktop run and synthetic offers.
+
+### Granit delayed prices in the separate window, pilot 0.8.6
+
+On 2026-12-29 at 17:00 the operator's five-code Chrome run showed 20 of 20 supplier searches completed. For `698369`, Granit returned nine offers with **Risultato parziale**. The visible offers had article codes and titles but lacked net prices and stock. The expanded `33270302` also lacked gross price, VAT and sales unit. The operator confirmed prices were visible in the Granit tab. The screenshots do not establish when the portal populated the fields or whether the other four codes had the same problem.
+
+An offline Chromium test reproduced the failure in 0.8.5. The extension could accept unchanged results after 2.5 seconds, before the test page displayed prices at 4.5 seconds. In 0.8.6, a selected Granit tab gets up to 12 seconds from the first recognised results for each expected net price and stock status to appear. Complete results still finish promptly. **Da richiedere** and **non più fornibile** are valid without a price. The extension checks the final diagnostic read for new data and continues to enforce the same session, query and access checks. It does not repeat the search.
+
+The progress panel counts partial searches within the completed total. An amber supplier badge identifies a partial result. The Granit message counts offers missing an expected net price. If all prices are absent for products expected to have prices, the extension retains the tab for inspection. **Riprendi ricerca** still starts only suspended codes.
+
+All 112 project tests, type checks, lint, the app build and both extension builds passed. The Granit browser suite passed the delayed-price case and stopped on a restriction appearing during the wait. Offline Chrome batches completed 8, 20 and 40 supplier searches. In the five-code test, one article showed its gross price immediately, its net price after four seconds and stock after eight seconds. The summary and expanded offer kept the correct values after an app refresh, distinct from the adjacent product. Checks for absent prices, resume, cancellation, personal tabs, single-code Chrome searches and the Playwright UI also passed.
+
+**Desktop retest passed on 2026-12-29.** The operator confirmed that Granit prices appeared again in the live Chrome **Finestra separata** batch after the 0.8.6 fix. This resolves the reported missing prices for the retested batch.
+
+If the issue recurs, compare the prices and stock for `33270302` and `715698369` in the retained Granit tab with the app results for `698369`. Check the extension's **[Granit] Dati commerciali** diagnostic for visibility and label markers.

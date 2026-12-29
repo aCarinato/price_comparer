@@ -38,6 +38,19 @@ function lookupPath(pathname: string): string {
   return pathname === `${TECNO_GARDEN_CATALOGUE_PATH}/` ? TECNO_GARDEN_CATALOGUE_PATH : pathname;
 }
 
+export function tecnoGardenOptions(pathname: string) {
+  return {
+    origin: TECNO_GARDEN_BASE_URL,
+    pathname,
+    cataloguePath: TECNO_GARDEN_CATALOGUE_PATH,
+    filterPath: TECNO_GARDEN_FILTER_PATH,
+    productPath: TECNO_GARDEN_PRODUCT_PATH,
+    searchSelector: TECNO_GARDEN_SEARCH_SELECTOR,
+    gridSelector: TECNO_GARDEN_GRID_SELECTOR,
+    candidateLimit: MAX_CANDIDATES,
+  };
+}
+
 export function tecnoGardenPermissions() {
   return { permissions: [...TECNO_GARDEN_EXTENSION_PERMISSIONS], origins: [TECNO_GARDEN_HOST_MATCH] };
 }
@@ -220,16 +233,7 @@ export async function collectTecnoGarden(
     const response = await bounded(() => browser.scripting.executeScript({
       target: documentId ? { tabId: id, documentIds: [documentId] } : { tabId: id, frameIds: [0] },
       func: tecnoGardenDom,
-      args: [{
-        origin: TECNO_GARDEN_BASE_URL,
-        pathname,
-        cataloguePath: TECNO_GARDEN_CATALOGUE_PATH,
-        filterPath: TECNO_GARDEN_FILTER_PATH,
-        productPath: TECNO_GARDEN_PRODUCT_PATH,
-        searchSelector: TECNO_GARDEN_SEARCH_SELECTOR,
-        gridSelector: TECNO_GARDEN_GRID_SELECTOR,
-        candidateLimit: MAX_CANDIDATES,
-      }, action],
+      args: [tecnoGardenOptions(pathname), action],
     })).catch((error: unknown) => {
       if (signal.aborted) throw error;
       return [];

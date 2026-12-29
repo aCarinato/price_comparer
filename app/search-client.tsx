@@ -2,16 +2,18 @@
 
 import Image from "next/image";
 import { FormEvent, useCallback, useEffect, useRef, useState } from "react";
-import { atLeastVersion, batchLimit, COMPARISON_VERSION, LOCAL_SUPPLIERS, METHOD_IDS, METHODS, SUPPLIER_IDS, SUPPLIERS, WINDOW_VERSION, supplierAvailability, type ExecutionMethod } from "@/lib/providers/capabilities";
+import { atLeastVersion, batchLimit, COMPARISON_VERSION, GRANIT_BATCH_VERSION, LOCAL_SUPPLIERS, METHOD_IDS, METHODS, SUPPLIER_IDS, SUPPLIERS, UNIFIED_VERSION, WINDOW_VERSION, supplierAvailability, type ExecutionMethod } from "@/lib/providers/capabilities";
 import { getLocalSessions, updateLocalSession } from "@/lib/providers/local-sessions";
 import { cancelBatch, executeSearch, getBatch, searchIssue } from "@/lib/providers/search";
 import { confirmedEmpty, permissionDenied, resultHeading } from "@/lib/providers/outcomes";
 import { granitProductUrl } from "@/lib/suppliers/granit-site";
 import { parsePartNumberLines } from "@/lib/search-input";
-import type { SupplierLoginPublicState as SupplierLoginState, SupplierLoginStatus } from "@/lib/suppliers/login-manager";
+import type { SupplierLoginPublicState as SupplierLoginState } from "@/lib/suppliers/login-manager";
 import type { AgentModel, BatchSearchJob, DisplaySupplierLookupResult, LookupDiagnosticCode, LookupPhaseName, MatchKind, Offer, ResultSupplierId, SearchResponse, SupplierId } from "@/lib/suppliers/types";
-import type { ChromeBatchView } from "@/lib/extension/batch-protocol";
+import { taskResultState, type ChromeBatchView } from "@/lib/extension/batch-protocol";
 import { ChromeBatchResults, useChromeBatch } from "./chrome-batch";
+import { SearchResults, type ResultTask } from "./search-results";
+import { LOGIN_ACTIVE_STATUSES, LocalSessionActions, localSessionBadge, SessionBadge } from "./supplier-session";
 import ExtensionConnectionIndicator, { useChromeAccess } from "./extension-connection-indicator";
 import styles from "./page.module.css";
 
@@ -69,17 +71,11 @@ const DIAGNOSTIC_LABELS: Record<LookupDiagnosticCode, string> = {
   lookup_timeout: "Limite di tempo raggiunto",
 };
 
-const LOGIN_ACTIVE_STATUSES = new Set<SupplierLoginStatus>([
-  "opening_browser",
-  "waiting_for_login",
-  "verifying",
-]);
-
 function OfferImage({ offer }: { offer: Offer }) {
   const [failed, setFailed] = useState(false);
 
   return (
-    <div className={styles.offerImage}>
+    <span className={styles.offerImage}>
       {offer.imageUrl && !failed ? (
         <Image
           src={offer.imageUrl}
@@ -93,46 +89,89 @@ function OfferImage({ offer }: { offer: Offer }) {
       ) : (
         <span>Immagine non disponibile</span>
       )}
-    </div>
+    </span>
   );
 }
 
-function OfferCard({ offer }: { offer: Offer }) {
+function OfferCard({ offer, compact }: { offer: Offer; compact: boolean }) {
   const showsGrossAndNet = offer.supplier === "kramp" || offer.supplier === "granit";
   const opensGranitResults = offer.supplier === "granit" && !granitProductUrl(offer.productUrl);
+  const customerPrice = (
+    <strong>
+      {offer.customerPrice?.displayed ?? "Non disponibile"}
+      {offer.customerPrice && offer.promotion && <> <em className={styles.promo}>Promo</em></>}
+    </strong>
+  );
+  const classification = (
+    <span className={`${styles.badge} ${styles[offer.classification]}`}>
+      {offer.classification === "original" ? "Originale" : offer.classification === "aftermarket" ? "Aftermarket" : "Tipo non verificato"}
+    </span>
+  );
+  const facts = (
+    <>
+      <dl className={styles.details}>
+        <div><dt>Riferimenti produttore</dt><dd>{offer.manufacturerReferences.join(", ") || "Non indicati"}</dd></div>
+        <div><dt>Marca prodotto</dt><dd>{offer.productBrand ?? "Non identificata"}</dd></div>
+        <div><dt>Natura (dato fornitore)</dt><dd>{offer.classificationLabel}</dd></div>
+        <div><dt>Disponibilità</dt><dd>{offer.availabilityText ?? "Non verificata"}</dd></div>
+      </dl>
+      <div className={styles.commercial}>
+        <div><span>{showsGrossAndNet ? "Prezzo lordo mostrato" : "Prezzo di listino"}</span><strong>{offer.listPrice?.displayed ?? "Non disponibile"}</strong></div>
+        <div className={styles.customerPrice}><span>{showsGrossAndNet ? "Prezzo netto mostrato" : "Prezzo cliente"}</span>{customerPrice}</div>
+        <div><span>IVA</span><strong>{offer.vatLabel}</strong></div>
+        <div><span>Confezione / base prezzo</span><strong>{offer.priceBasisLabel}</strong></div>
+      </div>
+    </>
+  );
+  const footer = (
+    <footer className={styles.offerFooter}>
+      <span>Rilevato il {new Intl.DateTimeFormat("it-IT", { dateStyle: "short", timeStyle: "medium" }).format(new Date(offer.retrievedAt))}</span>
+      <a href={offer.productUrl} target="_blank" rel="noreferrer">
+        {opensGranitResults ? "Apri risultati su Granit" : "Apri prodotto"} <span aria-hidden="true">↗</span>
+      </a>
+    </footer>
+  );
+
+  if (compact) return (
+    <details className={styles.offerRow} data-offer={offer.supplierArticleCode}>
+      <summary>
+        <OfferImage key={offer.imageUrl ?? "senza-immagine"} offer={offer} />
+        <span className={styles.articleCode}>
+          <strong>{offer.supplierArticleCode}</strong>
+          {classification}
+        </span>
+        <span className={styles.product}>
+          <strong>{offer.description}</strong>
+          <small data-match={offer.matchKind}>{MATCH_LABELS[offer.matchKind]}</small>
+        </span>
+        <span className={styles.availability}>{offer.availabilityText ?? "Disponibilità non verificata"}</span>
+        <span className={styles.rowPrice}>
+          <small>{showsGrossAndNet ? "Prezzo netto" : "Prezzo cliente"}</small>
+          {customerPrice}
+        </span>
+      </summary>
+      <div className={styles.offerExtra}>
+        {facts}
+        {footer}
+      </div>
+    </details>
+  );
+
   return (
     <article className={styles.offerCard}>
       <div className={styles.offerTopline}>
         <div><span className={styles.supplier}>{offer.supplierName}</span><span className={styles.code}>Cod. {offer.supplierArticleCode}</span></div>
-        <span className={`${styles.badge} ${styles[offer.classification]}`}>
-          {offer.classification === "original" ? "Originale" : offer.classification === "aftermarket" ? "Aftermarket" : "Tipo non verificato"}
-        </span>
+        {classification}
       </div>
       <div className={styles.offerBody}>
         <OfferImage key={offer.imageUrl ?? "senza-immagine"} offer={offer} />
         <div className={styles.offerContent}>
           <h3>{offer.description}</h3>
           <p className={styles.match}>{MATCH_LABELS[offer.matchKind]}</p>
-          <dl className={styles.details}>
-            <div><dt>Riferimenti produttore</dt><dd>{offer.manufacturerReferences.join(", ") || "Non indicati"}</dd></div>
-            <div><dt>Marca prodotto</dt><dd>{offer.productBrand ?? "Non identificata"}</dd></div>
-            <div><dt>Natura (dato fornitore)</dt><dd>{offer.classificationLabel}</dd></div>
-            <div><dt>Disponibilità</dt><dd>{offer.availabilityText ?? "Non verificata"}</dd></div>
-          </dl>
-          <div className={styles.commercial}>
-            <div><span>{showsGrossAndNet ? "Prezzo lordo mostrato" : "Prezzo di listino"}</span><strong>{offer.listPrice?.displayed ?? "Non disponibile"}</strong></div>
-            <div className={styles.customerPrice}><span>{showsGrossAndNet ? "Prezzo netto mostrato" : "Prezzo cliente"}</span><strong>{offer.customerPrice?.displayed ?? "Non disponibile"}</strong></div>
-            <div><span>IVA</span><strong>{offer.vatLabel}</strong></div>
-            <div><span>Confezione / base prezzo</span><strong>{offer.priceBasisLabel}</strong></div>
-          </div>
+          {facts}
         </div>
       </div>
-      <footer className={styles.offerFooter}>
-        <span>Rilevato il {new Intl.DateTimeFormat("it-IT", { dateStyle: "short", timeStyle: "medium" }).format(new Date(offer.retrievedAt))}</span>
-        <a href={offer.productUrl} target="_blank" rel="noreferrer">
-          {opensGranitResults ? "Apri risultati su Granit" : "Apri prodotto"} <span aria-hidden="true">↗</span>
-        </a>
-      </footer>
+      {footer}
     </article>
   );
 }
@@ -144,6 +183,29 @@ function SupplierResultBlock({ supplierResult }: { supplierResult: DisplaySuppli
     "navigation_error", "extraction_error"].includes(supplierResult.status);
   const label = permissionDenied(supplierResult) ? "Permesso Chrome richiesto"
     : supplierResult.status === "no_matches" && !confirmedEmpty(supplierResult) ? "Nessuna offerta pertinente verificata" : STATUS_LABELS[supplierResult.status];
+  const compact = chromeLookup || supplierResult.run?.method === "deterministic";
+  const foldMetadata = compact && supplierResult.offers.length > 0;
+  const metadata = supplierResult.run && (
+    <div className={styles.runMetadata}>
+      <span>Metodo: {METHODS[supplierResult.run.method].label}</span>
+      {supplierResult.run.model && <span>Modello: {supplierResult.run.model}</span>}
+      <span>Tempo: {(supplierResult.run.durationMs / 1000).toFixed(1)} s</span>
+      {supplierResult.run.method === "agent" && <span>Chiamate API: {supplierResult.run.apiCalls ?? 0}</span>}
+      {supplierResult.run.method === "agent" && <span>Token: {(supplierResult.run.inputTokens ?? 0) + (supplierResult.run.outputTokens ?? 0)}</span>}
+      {supplierResult.run.phases?.map((phase) => (
+        <span key={`${phase.name}-${phase.durationMs}`}>
+          {PHASE_LABELS[phase.name]}: {(phase.durationMs / 1000).toFixed(1)} s
+          {phase.itemCount === undefined ? "" : ` (${phase.itemCount})`}
+        </span>
+      ))}
+      {supplierResult.diagnostics?.map((diagnostic) => (
+        <span key={`${diagnostic.code}-${diagnostic.phase ?? "lookup"}`} title={diagnostic.code}>
+          Esito tecnico: {DIAGNOSTIC_LABELS[diagnostic.code]}
+          {diagnostic.observedCount === undefined ? "" : ` (${diagnostic.observedCount})`}
+        </span>
+      ))}
+    </div>
+  );
   return (
     <div>
       <div className={`${styles.supplierStatus} ${styles[supplierResult.status]}`}>
@@ -152,43 +214,30 @@ function SupplierResultBlock({ supplierResult }: { supplierResult: DisplaySuppli
         {showManualLink && (
           <a href={manualSupplier.url} target="_blank" rel="noreferrer">Apri {manualSupplier.name}</a>
         )}
+        {foldMetadata && (
+          <details className={styles.technicalDetails}>
+            <summary>Dettagli tecnici</summary>
+            {metadata}
+          </details>
+        )}
       </div>
-      {supplierResult.run && (
-        <div className={styles.runMetadata}>
-          <span>Metodo: {METHODS[supplierResult.run.method].label}</span>
-          {supplierResult.run.model && <span>Modello: {supplierResult.run.model}</span>}
-          <span>Tempo: {(supplierResult.run.durationMs / 1000).toFixed(1)} s</span>
-          {supplierResult.run.method === "agent" && <span>Chiamate API: {supplierResult.run.apiCalls ?? 0}</span>}
-          {supplierResult.run.method === "agent" && <span>Token: {(supplierResult.run.inputTokens ?? 0) + (supplierResult.run.outputTokens ?? 0)}</span>}
-          {supplierResult.run.phases?.map((phase) => (
-            <span key={`${phase.name}-${phase.durationMs}`}>
-              {PHASE_LABELS[phase.name]}: {(phase.durationMs / 1000).toFixed(1)} s
-              {phase.itemCount === undefined ? "" : ` (${phase.itemCount})`}
-            </span>
-          ))}
-          {supplierResult.diagnostics?.map((diagnostic) => (
-            <span key={`${diagnostic.code}-${diagnostic.phase ?? "lookup"}`} title={diagnostic.code}>
-              Esito tecnico: {DIAGNOSTIC_LABELS[diagnostic.code]}
-              {diagnostic.observedCount === undefined ? "" : ` (${diagnostic.observedCount})`}
-            </span>
-          ))}
-        </div>
-      )}
-      <div className={styles.offerList}>{supplierResult.offers.map((offer) => <OfferCard key={`${offer.supplier}-${offer.supplierArticleCode}-${offer.productUrl}`} offer={offer} />)}</div>
+      {!foldMetadata && metadata}
+      <div className={compact ? styles.offerRows : styles.offerList}>
+        {supplierResult.offers.map(offer => (
+          <OfferCard compact={compact} key={`${offer.supplier}-${offer.supplierArticleCode}-${offer.productUrl}`} offer={offer} />
+        ))}
+      </div>
     </div>
   );
 }
 
-function SearchResponseBlock({ response, showHeader = true }: { response: SearchResponse; showHeader?: boolean }) {
-  const heading = resultHeading(response.results);
+function SearchResponseBlock({ response }: { response: SearchResponse }) {
   return (
-    <section className={showHeader ? styles.results : styles.batchTabContent} aria-live="polite">
-      {showHeader && (
-        <div className={styles.resultsHeader}>
-          <div><p className={styles.eyebrow}>Risultati per “{response.query}”</p><h2>{heading}</h2></div>
-          <span>Una ricerca alla volta</span>
-        </div>
-      )}
+    <section className={styles.results} aria-live="polite">
+      <div className={styles.resultsHeader}>
+        <div><p className={styles.eyebrow}>Risultati per “{response.query}”</p><h2>{resultHeading(response.results)}</h2></div>
+        <span>Una ricerca alla volta</span>
+      </div>
       {response.results.map((supplierResult) => (
         <SupplierResultBlock key={supplierResult.supplier} supplierResult={supplierResult} />
       ))}
@@ -196,92 +245,62 @@ function SearchResponseBlock({ response, showHeader = true }: { response: Search
   );
 }
 
-function BatchResultsTabs({ job }: { job: BatchSearchJob }) {
-  const [activeQuery, setActiveQuery] = useState(job.responses[0]?.query ?? "");
-
-  const activeIndex = Math.max(0, job.responses.findIndex((item) => item.query === activeQuery));
-  const activeResponse = job.responses[activeIndex];
-
-  function selectTab(index: number, focus = false) {
-    const normalizedIndex = (index + job.responses.length) % job.responses.length;
-    setActiveQuery(job.responses[normalizedIndex].query);
-    if (focus) {
-      window.requestAnimationFrame(() => {
-        document.getElementById(`batch-tab-${job.id}-${normalizedIndex}`)?.focus();
-      });
-    }
-  }
-
-  if (!activeResponse) return null;
-
+function PlaywrightResults({ job, response, partNumbers, suppliers, cancel, clear }: {
+  job?: BatchSearchJob;
+  response?: SearchResponse;
+  partNumbers: string[];
+  suppliers: ResultSupplierId[];
+  cancel: () => void;
+  clear: () => void;
+}) {
+  // A local batch publishes one whole code at a time. Never use edited form
+  // selections to reconstruct a completed search.
+  const codes = job?.partNumbers ?? (response ? [response.query] : partNumbers);
+  const sites = job?.suppliers ?? response?.results.map(result => result.supplier) ?? suppliers;
+  const status = job?.status ?? (response ? "completed" : "running");
+  const current = job ? job.currentPartNumber : codes[0];
+  const tasks = codes.flatMap(query => {
+    const row = job ? job.responses.find(item => item.query === query) : response;
+    return sites.map((supplier): ResultTask => {
+      const result = row?.results.find(item => item.supplier === supplier);
+      const state = result ? taskResultState(result)
+        : row || status === "completed" ? "failed"
+        : status === "cancelled" ? "cancelled"
+        : status === "error" ? "interrupted"
+        : current === query ? "running" : "pending";
+      return { query, supplier, state, result };
+    });
+  });
+  const active = status === "running" || status === "cancelling";
+  const progressNote = job && `${job.completedCount} di ${job.totalCount} codici completati${job.currentPartNumber && active ? ` · Ricerca di ${job.currentPartNumber}` : ""}`;
   return (
-    <section className={styles.batchResults} aria-live="polite">
-      <div className={styles.resultsHeader}>
-        <div><p className={styles.eyebrow}>Risultati completati</p><h2>{job.completedCount} di {job.totalCount} codici</h2></div>
-        <span>Seleziona una scheda per vedere le offerte</span>
-      </div>
-      <div className={styles.batchTabs} role="tablist" aria-label="Risultati per codice prodotto">
-        {job.responses.map((item, index) => {
-          const selected = index === activeIndex;
-          return (
-            <button
-              key={item.query}
-              type="button"
-              role="tab"
-              id={`batch-tab-${job.id}-${index}`}
-              aria-selected={selected}
-              aria-controls={`batch-panel-${job.id}`}
-              tabIndex={selected ? 0 : -1}
-              className={selected ? styles.batchTabSelected : undefined}
-              onClick={() => selectTab(index)}
-              onKeyDown={(event) => {
-                if (event.key === "ArrowRight") {
-                  event.preventDefault();
-                  selectTab(index + 1, true);
-                } else if (event.key === "ArrowLeft") {
-                  event.preventDefault();
-                  selectTab(index - 1, true);
-                } else if (event.key === "Home") {
-                  event.preventDefault();
-                  selectTab(0, true);
-                } else if (event.key === "End") {
-                  event.preventDefault();
-                  selectTab(job.responses.length - 1, true);
-                }
-              }}
-            >
-              <span>{item.query}</span>
-              <small>{resultHeading(item.results)}</small>
-            </button>
-          );
-        })}
-      </div>
-      <div
-        className={styles.batchTabPanel}
-        role="tabpanel"
-        id={`batch-panel-${job.id}`}
-        aria-labelledby={`batch-tab-${job.id}-${activeIndex}`}
-      >
-        <SearchResponseBlock response={activeResponse} showHeader={false} />
-      </div>
-    </section>
+    <SearchResults provider="Playwright" partNumbers={codes} tasks={tasks} status={status} progressNote={progressNote}
+      action={active
+        ? job && <button type="button" disabled={status === "cancelling"} onClick={cancel}>Annulla batch</button>
+        : <button type="button" onClick={clear}>Cancella risultati Playwright</button>}
+      notice={active ? "Non chiudere la pagina." : job?.status === "error" || job?.status === "cancelled" ? job.message : undefined}
+      renderResult={result => <SupplierResultBlock supplierResult={result} />}
+    />
   );
 }
 
 export default function SearchClient() {
+  const [method, setMethod] = useState<ExecutionMethod>("deterministic");
   const [partNumber, setPartNumber] = useState("");
-  const [response, setResponse] = useState<SearchResponse>();
+  const [searchNumber, setSearchNumber] = useState(0);
+  const [lastSearch, setLastSearch] = useState<{ method: ExecutionMethod; response: SearchResponse }>();
+  const response = lastSearch?.method === method ? lastSearch.response : undefined;
   const [batchJob, setBatchJob] = useState<BatchSearchJob>();
   const [error, setError] = useState<string>();
   const [loading, setLoading] = useState(false);
-  const [method, setMethod] = useState<ExecutionMethod>("deterministic");
   const [agentModel, setAgentModel] = useState<AgentModel>("gpt-6.1-terra");
   const [selected, setSelected] = useState<ResultSupplierId[]>(LOCAL_SUPPLIERS);
   const [loginStates, setLoginStates] = useState<SupplierLoginState[]>([]);
   const [loginError, setLoginError] = useState<string>();
   const [loginRequest, setLoginRequest] = useState<SupplierId>();
   const isChrome = METHODS[method].authentication === "chrome";
-  const chrome = useChromeAccess(isChrome);
+  const chrome = useChromeAccess();
+  const unified = isChrome && chrome.version && atLeastVersion(chrome.version, UNIFIED_VERSION);
   const [enabling, setEnabling] = useState<ResultSupplierId>();
   const [progress, setProgress] = useState<{ supplier: ResultSupplierId; completed: DisplaySupplierLookupResult[] }>();
   const running = useRef<string | null>(null);
@@ -292,7 +311,7 @@ export default function SearchClient() {
     setSelected(batch.suppliers);
     setSeparateWindow(batch.executionMode === "separate");
   }, []);
-  const chromeJob = useChromeBatch(restoreForm);
+  const chromeJob = useChromeBatch(restoreForm, chrome.observe);
   const busy = loading || Boolean(enabling) || Boolean(loginRequest) || chromeJob.active || chromeJob.restoring || chromeJob.changing;
 
   useEffect(() => {
@@ -366,6 +385,7 @@ export default function SearchClient() {
   }
 
   function toggleSupplier(supplier: ResultSupplierId) {
+    if (unified && !selected.includes(supplier)) void chrome.verify(supplier);
     setSelected(current => current.includes(supplier)
       ? current.filter(item => item !== supplier) : [...current, supplier]);
     setError(undefined);
@@ -376,14 +396,18 @@ export default function SearchClient() {
   const loginActive = loginOpen || (!isChrome && loginStates.some(item => item.validity === "checking"));
   // Keep the user's choices across method changes. Only checked, available suppliers run.
   const suppliers = SUPPLIER_IDS.filter(id => selected.includes(id) && !supplierAvailability(id, method, chrome.version));
+  const granitBatchAvailable = isChrome && chrome.version && atLeastVersion(chrome.version, GRANIT_BATCH_VERSION);
+  const granitBatch = granitBatchAvailable && suppliers.includes("granit") && partNumbers.length > 1;
   const input = { method, suppliers, partNumbers, agentModel, separateWindow, extensionVersion: chrome.version };
   const canEnableSites = isChrome && chrome.version && atLeastVersion(chrome.version, COMPARISON_VERSION);
   const needsPermission = canEnableSites && suppliers.some(id => !chrome.permissions[id]);
   const issue = searchIssue(input);
-  const blocked = busy || (isChrome && chromeJob.disconnected) || loginActive || Boolean(issue) || Boolean(needsPermission);
+  const restricted = SUPPLIER_IDS.filter(id => unified && chrome.sessions[id]?.status === "access_restricted");
+  const hasRestriction = restricted.some(id => suppliers.includes(id));
+  const blocked = busy || chrome.checking || hasRestriction || (isChrome && chromeJob.disconnected) || loginActive || Boolean(issue) || Boolean(needsPermission);
 
   async function enableSupplier(supplier: ResultSupplierId) {
-    if (busy || running.current) return;
+    if (busy || chrome.checking || running.current) return;
     setError(undefined);
     setEnabling(supplier);
     try {
@@ -400,9 +424,10 @@ export default function SearchClient() {
     event.preventDefault();
     if (blocked || running.current) return;
     running.current = "submitting";
+    setSearchNumber(number => number + 1);
     setLoading(true);
     setError(undefined);
-    setResponse(undefined);
+    setLastSearch(undefined);
     setBatchJob(undefined);
     try {
       const result = await executeSearch(input, (supplier, completed) => setProgress({ supplier, completed }));
@@ -416,7 +441,7 @@ export default function SearchClient() {
           return;
         }
       } else {
-        setResponse(result);
+        setLastSearch({ method, response: result });
         if (isChrome && result.results.some(item => permissionDenied(item) ||
             item.diagnostics?.some(diagnostic => ["extension_unavailable", "extension_invalid_reply"].includes(diagnostic.code)))) {
           chrome.refresh();
@@ -444,7 +469,7 @@ export default function SearchClient() {
 
   return (
     <>
-      <ExtensionConnectionIndicator connection={chrome.connection} refresh={chrome.refresh} disabled={busy} />
+      <ExtensionConnectionIndicator connection={chrome.connection} refresh={chrome.refresh} disabled={busy || chrome.checking} />
       <section className={styles.searchPanel} aria-labelledby="search-title">
         <div className={styles.panelHeader}>
           <div><p className={styles.eyebrow}>Confronto fornitori</p><h2 id="search-title">Cerca ricambi</h2></div>
@@ -457,11 +482,15 @@ export default function SearchClient() {
               {METHOD_IDS.map(id => (
                 <label key={id} className={`${styles.methodCard} ${method === id ? styles.methodSelected : ""}`}>
                   <input type="radio" name="method" value={id} checked={method === id}
-                    disabled={busy || loginOpen}
+                    disabled={busy || chrome.checking || loginOpen || (id === "chrome_extension" && chrome.connection.status === "checking")}
                     onChange={() => {
                       setMethod(id);
                       setError(undefined);
-                      if (id === "chrome_extension") chrome.refresh();
+                      if (id === "chrome_extension") {
+                        if (chrome.version && atLeastVersion(chrome.version, UNIFIED_VERSION)) {
+                          for (const site of selected) void chrome.verify(site);
+                        } else chrome.refresh();
+                      }
                     }}
                   />
                   <span><strong>{METHODS[id].label}</strong><small>{METHODS[id].description}</small></span>
@@ -485,12 +514,16 @@ export default function SearchClient() {
               {SUPPLIER_IDS.map(id => {
                 const supplier = SUPPLIERS[id];
                 const unavailable = supplierAvailability(id, method, chrome.version);
-                const validity = !isChrome && !unavailable ? loginState(id)?.validity : undefined;
+                const local = !isChrome ? loginState(id) : undefined;
+                const signingIn = local && LOGIN_ACTIVE_STATUSES.has(local.status);
+                const showLocal = !isChrome && (suppliers.includes(id) || signingIn);
                 const permission = chrome.permissions[id];
+                const showSession = unified && permission && suppliers.includes(id);
+                const session = chrome.sessions[id]?.status;
                 const hint = unavailable || (isChrome
                   ? !canEnableSites ? "Permesso richiesto all’avvio"
                     : permission === undefined ? "Verifica permesso…" : permission ? "Sito abilitato" : "Permesso richiesto"
-                  : validity === "valid" ? "Accesso attivo" : validity === "expired" ? "Sessione scaduta" : "Accesso da verificare");
+                  : "Non selezionato");
                 return (
                   <div key={id} className={styles.supplierOption}>
                     <label className={styles.checkbox}>
@@ -498,12 +531,31 @@ export default function SearchClient() {
                         disabled={busy || Boolean(unavailable)} />
                       <span>
                         <strong>{supplier.name}</strong>
-                        <small>{hint}</small>
-                        {isChrome && supplier.foreground && <small>In primo piano · solo un codice</small>}
+                        {showSession ? <SessionBadge {...chrome.sessions[id]} />
+                          : showLocal ? <SessionBadge {...localSessionBadge(local)} /> : <small>{hint}</small>}
+                        {isChrome && supplier.foreground && <small>{granitBatchAvailable
+                          ? "Più codici in finestra separata" : "In primo piano · solo un codice"}</small>}
                       </span>
                     </label>
+                    {showLocal && local && (
+                      <LocalSessionActions state={local} busy={busy} loginActive={loginActive} manage={manageLogin} />
+                    )}
+                    {showSession && session !== "authenticated" && (
+                      <div className={styles.sessionActions}>
+                        <button type="button" disabled={busy || session === "checking"}
+                          aria-label={`${session ? "Ricontrolla" : "Verifica"} accesso ${supplier.name}`} onClick={() => void chrome.verify(id, true)}>
+                          {session === "checking" ? "Verifica…" : session ? "Ricontrolla" : "Verifica"}
+                        </button>
+                        {!busy && session === "login_required" && (
+                          <a href={supplier.url} target="_blank" rel="noreferrer" aria-label={`Accedi a ${supplier.name}`}>Accedi ↗</a>
+                        )}
+                        {!busy && (session === "unknown" || session === "access_restricted") && (
+                          <a href={supplier.url} target="_blank" rel="noreferrer" aria-label={`Apri sito di ${supplier.name}`}>Apri sito ↗</a>
+                        )}
+                      </div>
+                    )}
                     {isChrome && !unavailable && permission === false && (
-                      <button type="button" disabled={busy} onClick={() => void enableSupplier(id)}>
+                      <button type="button" disabled={busy || chrome.checking} onClick={() => void enableSupplier(id)}>
                         {enabling === id ? "Conferma in Chrome…" : `Abilita ${supplier.name}`}
                       </button>
                     )}
@@ -511,19 +563,33 @@ export default function SearchClient() {
                 );
               })}
             </div>
+            {!isChrome && loginError && <div className={`${styles.notice} ${styles.error}`} role="alert">{loginError}</div>}
+            {!isChrome && loginStates.some(state => suppliers.includes(state.supplier) &&
+              (!state.configured || state.validity === "expired" || state.validity === "unknown")) && (
+              <p className={styles.accessIntro}>Inserisci le credenziali solo nel portale del fornitore. Playwright verifica e salva l’accesso automaticamente.</p>
+            )}
             {isChrome && (
               <div className={styles.accessIntro}>
-                <p>Accedi ai portali nel tuo profilo Chrome. {partNumbers.length > 1
+                {unified ? <>
+                  {!busy && suppliers.some(id => chrome.permissions[id] && chrome.sessions[id]?.status === "login_required") && (
+                    <p>Dopo l’accesso premi «Ricontrolla» sul fornitore indicato come «Non connesso».</p>
+                  )}
+                  <p>Lascia aperta la scheda dell’app e non selezionare le schede di lavoro in background.</p>
+                  {hasRestriction && <p role="alert">Accesso bloccato. Controlla il portale prima di verificare di nuovo o deseleziona il fornitore.</p>}
+                  {chromeJob.batch && !busy && <p>Una nuova ricerca Chrome sostituirà i risultati precedenti.</p>}
+                </> : <p>Accedi ai portali nel tuo profilo Chrome. {partNumbers.length > 1
                   ? "Lascia le schede di lavoro in background e usa gli stessi account. Se chiudi la scheda dell’app, la ricerca si ferma e perdi i risultati."
-                  : "L’estensione verifica l’accesso durante la ricerca, un fornitore alla volta."}</p>
+                  : "L’estensione verifica l’accesso durante la ricerca, un fornitore alla volta."}</p>}
                 {needsPermission && <p>Abilita i siti selezionati o deseleziona quelli che vuoi escludere.</p>}
                 {partNumbers.length <= 1 && suppliers.some(id => SUPPLIERS[id].foreground) && (
-                  <p><strong>Lascia Granit in primo piano</strong> fino al termine della ricerca. Se mancano tutti i prezzi, la scheda resta aperta.</p>
+                  <p><strong>Lascia Granit in primo piano</strong> fino al termine della ricerca.
+                    {unified && separateWindow && " Non ridurre a icona la finestra separata (sperimentale)."}
+                    {" "}Se mancano tutti i prezzi, la scheda resta aperta.</p>
                 )}
               </div>
             )}
           </fieldset>
-          {isChrome && partNumbers.length > 1 && (
+          {isChrome && (unified || partNumbers.length > 1) && (
             <fieldset className={styles.executionMode} disabled={busy}>
               <legend>Finestra di ricerca · test</legend>
               <label>
@@ -538,8 +604,13 @@ export default function SearchClient() {
               <p>{!chrome.version || !atLeastVersion(chrome.version, WINDOW_VERSION)
                 ? `La finestra separata richiede l’estensione ${WINDOW_VERSION} o successiva.`
                 : separateWindow
-                  ? "Continua a lavorare qui. Se chiudi la finestra separata o ricarichi la scheda di avanzamento interrompi il batch."
-                  : "Le schede dei fornitori si aprono qui in background."}</p>
+                  ? "Se chiudi la finestra separata o ricarichi la scheda di avanzamento interrompi la ricerca."
+                  : granitBatch ? "Con Granit e più codici scegli «Finestra separata»."
+                    : "Le schede dei fornitori si aprono qui in background, tranne Granit."}</p>
+              {granitBatch && separateWindow && (
+                <p><strong>Batch Granit sperimentale.</strong> Lascia la finestra separata visibile.
+                  Chrome seleziona la scheda Granit per ogni codice. Non cambiare scheda in quella finestra.</p>
+              )}
             </fieldset>
           )}
           <label htmlFor="part-number">Codici produttore</label>
@@ -567,143 +638,35 @@ export default function SearchClient() {
           </div>
           <p className={styles.inputHint} id="search-hint" role="status">
             {partNumbers.length > 0 && issue ? issue : METHODS[method].batch
-              ? `Un codice per riga, massimo ${batchLimit(method, chrome.version)}. I duplicati identici vengono cercati una sola volta.`
+              ? `Un codice per riga, massimo ${batchLimit(method, chrome.version, suppliers)}. I duplicati identici vengono cercati una sola volta.`
               : "Un solo codice. Per la ricerca multipla seleziona Playwright."}
           </p>
         </form>
       </section>
-      {!isChrome && (
-        <section className={styles.accessPanel} aria-labelledby="access-title">
-          <div className={styles.panelHeader}>
-            <div><p className={styles.eyebrow}>Sessioni Playwright</p><h2 id="access-title">Gestione accessi</h2></div>
-            <span className={styles.localPill}>Credenziali solo nel sito</span>
-          </div>
-          <p className={styles.accessIntro}>Lo stato viene verificato automaticamente. Apri il browser di accesso solo quando la sessione risulta scaduta; le credenziali restano sempre nel portale del fornitore.</p>
-          <div className={styles.accessGrid}>
-            {LOCAL_SUPPLIERS.map((supplier) => {
-              const state = loginState(supplier);
-              const active = state ? LOGIN_ACTIVE_STATUSES.has(state.status) : false;
-              const checking = state?.validity === "checking";
-              const verifiedTime = state?.lastVerifiedAt
-                ? new Intl.DateTimeFormat("it-IT", { hour: "2-digit", minute: "2-digit" }).format(new Date(state.lastVerifiedAt))
-                : undefined;
-              const statusLabel = active
-                ? state?.message
-                : checking
-                  ? "Verifica della sessione in corso…"
-                  : state?.validity === "valid"
-                    ? `Accesso attivo${verifiedTime ? ` · verificato alle ${verifiedTime}` : ""}.`
-                    : state?.validity === "expired"
-                      ? "Sessione scaduta. Accedi di nuovo."
-                      : state?.status === "error"
-                        ? state.message
-                        : state?.configured
-                          ? state.message === "Nessuna procedura di accesso in corso."
-                            ? "Sessione salvata, validità da verificare."
-                            : state.message
-                          : "Accesso non ancora configurato.";
-              const statusTone = state?.validity === "valid"
-                ? styles.accessStatusValid
-                : state?.validity === "expired" || state?.status === "error"
-                  ? styles.accessStatusError
-                  : "";
-              const actionLabel = active
-                ? "Annulla"
-                : checking
-                  ? "Verifica in corso…"
-                  : !state?.configured || state.validity === "expired"
-                    ? state?.configured ? "Accedi di nuovo" : "Configura accesso"
-                    : state.validity === "valid" ? "Verifica ora" : "Verifica sessione";
-              return (
-                <article className={styles.accessCard} key={supplier}>
-                  <div>
-                    <strong>{SUPPLIERS[supplier].name}</strong>
-                    <span className={`${styles.accessStatus} ${statusTone}`} role="status">
-                      {(active || checking) && <span className={styles.spinner} aria-hidden="true" />}
-                      {!active && !checking && <span className={styles.statusDot} aria-hidden="true" />}
-                      {statusLabel}
-                    </span>
-                  </div>
-                  <div className={styles.accessActions}>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        if (active) void manageLogin(supplier, "DELETE");
-                        else if (!state?.configured || state.validity === "expired") void manageLogin(supplier, "POST");
-                        else void manageLogin(supplier, "PUT");
-                      }}
-                      disabled={
-                        loading ||
-                        checking ||
-                        Boolean(loginRequest) ||
-                        (loginActive && !active)
-                      }
-                    >
-                      {actionLabel}
-                    </button>
-                    {state?.configured && state.validity === "unknown" && !active && !checking && (
-                      <button
-                        type="button"
-                        className={styles.accessSecondaryAction}
-                        onClick={() => void manageLogin(supplier, "POST")}
-                        disabled={loading || Boolean(loginRequest) || loginActive}
-                      >
-                        Accedi di nuovo
-                      </button>
-                    )}
-                  </div>
-                </article>
-              );
-            })}
-          </div>
-          {loginError && <div className={`${styles.notice} ${styles.error}`} role="alert">{loginError}</div>}
-        </section>
-      )}
-      {loading && !batchJob && (
+      {loading && method !== "deterministic" && (
         <div className={styles.notice} role="status">
           <span className={styles.spinner} aria-hidden="true" />
           {isChrome ? progress
             ? `Chrome · ${progress.completed.length + 1} di ${suppliers.length} · ${SUPPLIERS[progress.supplier].name} in corso…`
             : "Preparazione del confronto in Chrome…"
-            : method === "agent" ? "La ricerca agente può richiedere fino a 120 secondi e usa l'API OpenAI." : "La ricerca può richiedere fino a 60 secondi."} Non chiudere la pagina.
+            : "La ricerca agente può richiedere fino a 120 secondi e usa l'API OpenAI."} Non chiudere la pagina.
         </div>
       )}
       {progress?.completed.map(result => <SupplierResultBlock key={result.supplier} supplierResult={result} />)}
-      {batchJob && (
-        <div className={styles.batchProgress} role="status">
-          <div>
-            {(["running", "cancelling"].includes(batchJob.status)) && <span className={styles.spinner} aria-hidden="true" />}
-            <div>
-              <strong>
-                {batchJob.status === "completed"
-                  ? "Ricerca multipla completata"
-                  : batchJob.status === "cancelled"
-                    ? "Ricerca multipla annullata"
-                    : batchJob.status === "error"
-                      ? "Ricerca multipla interrotta"
-                      : batchJob.status === "cancelling"
-                        ? "Annullamento in corso…"
-                        : `Codice ${Math.min(batchJob.completedCount + 1, batchJob.totalCount)} di ${batchJob.totalCount}`}
-              </strong>
-              <span>{batchJob.currentPartNumber ? `Ricerca di ${batchJob.currentPartNumber}` : batchJob.message}</span>
-            </div>
-          </div>
-          <progress value={batchJob.completedCount} max={batchJob.totalCount} />
-          {batchJob.status === "running" && <button type="button" onClick={() => void requestCancellation()}>Annulla batch</button>}
-        </div>
-      )}
       {error && <div className={`${styles.notice} ${styles.error}`} role="alert">{error}</div>}
       {chromeJob.error && <div className={`${styles.notice} ${styles.error}`} role="alert">{chromeJob.error}
         {chromeJob.disconnected && <button type="button" disabled={busy} onClick={chromeJob.retry}>Riconnetti ricerca</button>}
       </div>}
-      {response && <SearchResponseBlock response={response} />}
+      {method === "deterministic" && (loading || response || batchJob) && (
+        <PlaywrightResults key={searchNumber} job={batchJob} response={response} partNumbers={partNumbers} suppliers={suppliers}
+          cancel={requestCancellation} clear={() => { setBatchJob(undefined); setLastSearch(undefined); setError(undefined); }} />
+      )}
+      {method !== "deterministic" && response && <SearchResponseBlock response={response} />}
       {isChrome && chromeJob.batch && (
         <ChromeBatchResults key={chromeJob.batch.batchId} batch={chromeJob.batch} version={chromeJob.version}
-          changing={chromeJob.changing || chromeJob.disconnected || loading || Boolean(enabling)} change={chromeJob.change}
+          changing={chromeJob.changing || chromeJob.disconnected || loading || Boolean(enabling) || chrome.checking}
+          restricted={restricted} change={chromeJob.change}
           renderResult={result => <SupplierResultBlock key={result.supplier} supplierResult={result} />} />
-      )}
-      {batchJob && batchJob.responses.length > 0 && (
-        <BatchResultsTabs job={batchJob} />
       )}
     </>
   );

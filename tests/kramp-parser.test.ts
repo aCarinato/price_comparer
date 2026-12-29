@@ -1,6 +1,37 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { krampPriceLabel, parseKrampAttributes, parseKrampProduct } from "../lib/suppliers/kramp-parser";
+import { resolveKrampNet } from "../lib/suppliers/kramp-commercial";
+import { krampNetPrice, krampPriceLabel, parseKrampAttributes, parseKrampProduct } from "../lib/suppliers/kramp-parser";
+
+test("Kramp keeps only the current net amount and recognises the promotion", () => {
+  const promo = { customerPriceLabel: "3,45 €", promotion: true };
+  assert.deepEqual(krampNetPrice({ text: "4,12 €\n3,45 €\nRisparmia 16 %", struck: "4,12 €" }), promo);
+  assert.deepEqual(krampNetPrice({ text: "Netto 4,12 €3,45 €", struck: "4,12 €" }), promo);
+  assert.deepEqual(krampNetPrice({ text: "Promo 3,45 € Netto" }), promo);
+  assert.deepEqual(krampNetPrice({ text: "7,33 € Netto" }), { customerPriceLabel: "7,33 €" });
+  for (const field of [
+    { text: "4,12 €", struck: "4,12 €" },
+    { text: "4,12 € 3,45 € Risparmia 16%" },
+    { text: "Lordo 6,34 €" },
+    { text: "4,12 € 3,45 € 2,12 €", struck: "4,12 €" },
+    { text: "3,45 € 4,12 €", struck: "3,45 €" },
+    { text: "3,45 €", struck: "4,12 €" },
+    { text: "da 6 pz. 3,45 €" },
+    { text: "Risparmia 16 %" },
+  ]) assert.equal(krampNetPrice(field), undefined);
+});
+
+test("Kramp never reveals a detail price with an unconfirmed SKU or a usable listing price", async () => {
+  const listing = {
+    url: "https://www.kramp.com/shop-it/it/p/filtro-aria--698369",
+    supplierArticleCode: "698369", description: "Filtro aria",
+  };
+  const unexpected = async () => assert.fail("Unexpected product price check");
+  assert.equal(await resolveKrampNet(listing, undefined, unexpected), undefined);
+  assert.equal(await resolveKrampNet(listing, "698369/1", unexpected), undefined);
+  const price = { customerPriceLabel: "3,45 €", promotion: true as const };
+  assert.deepEqual(await resolveKrampNet({ ...listing, ...price }, "698369", unexpected), price);
+});
 
 test("preserva prezzi Kramp e non deduce IVA o natura del prodotto", () => {
   const offer = parseKrampProduct({

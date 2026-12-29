@@ -10,12 +10,14 @@ import type { LookupRunMetadata, ResultSupplierId, SupplierId } from "../supplie
 export type ExecutionMethod = LookupRunMetadata["method"];
 
 export const RECOVERY_VERSION = "0.8.0";
+export const UNIFIED_VERSION = "0.8.2";
+export const GRANIT_BATCH_VERSION = "0.8.4";
 export const LOGIN_RETRY_VERSION = "0.8.1";
 // One shared build setting for the app and unpacked extension. Fail closed on typos.
 export const CHROME_BATCH_LIMIT = config.pilotBatchLimit === 40 ? 40 : MAX_BATCH_CODES;
 
-export function batchLimit(method: ExecutionMethod, version?: string) {
-  return method === "chrome_extension" && version && atLeastVersion(version, RECOVERY_VERSION)
+export function batchLimit(method: ExecutionMethod, version?: string, suppliers: readonly ResultSupplierId[] = []) {
+  return method === "chrome_extension" && !suppliers.includes("granit") && version && atLeastVersion(version, RECOVERY_VERSION)
     ? CHROME_BATCH_LIMIT : MAX_BATCH_CODES;
 }
 
@@ -26,7 +28,7 @@ export const METHODS = {
   },
   chrome_extension: {
     label: "Chrome Extension", authentication: "chrome", single: true, batch: true,
-    description: "Usa il tuo profilo Chrome. Granit solo per un codice.",
+    description: "Usa le sessioni dei fornitori nel tuo profilo Chrome.",
   },
   agent: {
     label: "Agente AI", authentication: "local", single: true, batch: false,
@@ -53,7 +55,7 @@ export const SUPPLIERS = {
     methods: ["deterministic", "chrome_extension"], foreground: false, minVersion: "0.5.0",
   },
   granit: {
-    chromeBatchDelayMs: null,
+    chromeBatchDelayMs: 2000,
     name: "Granit", url: GRANIT_BASE_URL,
     methods: ["chrome_extension"], foreground: true, minVersion: "0.3.4",
   },
@@ -71,18 +73,25 @@ export type ChromeBatchSupplier = {
 
 export const COMPARISON_VERSION = "0.6.0";
 
-export function supportsMethod(supplier: unknown, method: ExecutionMethod, batch = false): supplier is ResultSupplierId {
+export function supportsMethod(supplier: unknown, method: ExecutionMethod, batch = false, separateWindow = false): supplier is ResultSupplierId {
   if (typeof supplier !== "string" || !Object.hasOwn(SUPPLIERS, supplier) || !Object.hasOwn(METHODS, method)) return false;
   if (batch && method === "chrome_extension") {
     const site = SUPPLIERS[supplier as ResultSupplierId];
-    if (site.foreground || site.chromeBatchDelayMs === null) return false;
+    if ((site.foreground && !separateWindow) || site.chromeBatchDelayMs === null) return false;
   }
   const methods: ExecutionMethod[] = SUPPLIERS[supplier as ResultSupplierId].methods;
   return methods.includes(method) && (batch ? METHODS[method].batch : METHODS[method].single);
 }
 
-export function isChromeBatchSupplier(id: unknown): id is ChromeBatchSupplier {
-  return supportsMethod(id, "chrome_extension", true);
+export function isChromeBatchSupplier(id: unknown, separateWindow = false): id is ChromeBatchSupplier {
+  return supportsMethod(id, "chrome_extension", true, separateWindow);
+}
+
+export function granitBatchIssue(version: string | undefined, separateWindow = false) {
+  if (!version || !atLeastVersion(version, GRANIT_BATCH_VERSION)) {
+    return `Per cercare più codici con Granit aggiorna l’estensione alla versione ${GRANIT_BATCH_VERSION} o successiva.`;
+  }
+  if (!separateWindow) return "Per cercare più codici con Granit scegli «Finestra separata» o deseleziona Granit.";
 }
 
 export const LOCAL_SUPPLIERS = SUPPLIER_IDS.filter((id): id is SupplierId => supportsMethod(id, "deterministic"));

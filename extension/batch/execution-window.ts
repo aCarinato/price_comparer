@@ -44,6 +44,13 @@ export const executionWindows: ExecutionWindows = {
     if (firstDocument) await executionWindows.close({ windowId, progressTabId, documentId: firstDocument });
   },
   verify,
+  async canStartForeground(ref) {
+    const [window, progress] = await Promise.all([
+      browser.windows.get(ref.windowId), browser.tabs.get(ref.progressTabId),
+    ]);
+    return window.state !== "minimized" && progress.active && progress.windowId === ref.windowId &&
+      !progress.incognito && !progress.pendingUrl && progress.status === "complete";
+  },
   async close(ref) {
     // Removing the last owned tab lets Chrome close an empty window naturally.
     if (!await verify(ref)) return false;

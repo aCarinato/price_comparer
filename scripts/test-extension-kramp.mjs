@@ -3,6 +3,7 @@ import { cp, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { chromium } from "playwright";
+import { observeSupplierTabs } from "./fixture-supplier-tabs.mjs";
 import { CHROME_EXTENSION_ID } from "../lib/extension/config.ts";
 import { validateKrampLookupReply } from "../lib/extension/kramp-protocol.ts";
 import { krampSearchResponse } from "../lib/extension/kramp-result.ts";
@@ -34,6 +35,7 @@ const beltAlt = {
 };
 const products = new Map([air, pack, other, belt, beltAlt].map(product => [product.id, product]));
 const pathFor = product => `${KRAMP_SHOP_PATH}/p/${product.id}`;
+const promo = '<span style="text-decoration:line-through">4,12 €</span><strong>3,45 €</strong><div>Risparmia <b>16 %</b></div>';
 
 function pageState(signedIn) {
   return `<script id="__NEXT_DATA__" type="application/json">${JSON.stringify({
@@ -96,9 +98,9 @@ const reveals = `<script>
 function searchFixture(mode, partNumber) {
   const isBeltSearch = partNumber === beltCode;
   const firstGrid = isBeltSearch ? [belt, beltAlt] : [air, pack, other];
-  const usesReveals = ["dynamic", "list-only", "restricted-reveal"].includes(mode);
+  const usesReveals = ["dynamic", "list-only", "restricted-reveal", "promo-listing", "promo-detail"].includes(mode);
   const partial = mode === "partial-grid";
-  const actualProducts = ["list-only", "restricted-reveal", "partial-grid"].includes(mode) ? [air] : firstGrid;
+  const actualProducts = ["list-only", "restricted-reveal", "partial-grid", "promo-listing", "promo-detail", "restricted-detail"].includes(mode) ? [air] : firstGrid;
   const heading = `${partial ? 2 : actualProducts.length} risultati di ricerca per ${partNumber}`;
   const recommendations = `<aside aria-label="Prodotti suggeriti">${card(other, true, "suggested")}</aside>`;
   if (mode === "empty" || mode === "stale-suffix") {
@@ -106,7 +108,7 @@ function searchFixture(mode, partNumber) {
     return pageState(true) + `<main><p>Purtroppo! Non abbiamo trovato risultati per la ricerca “${displayed}”.</p>${recommendations}</main>`;
   }
 
-  const contents = actualProducts.map(item => card(item, usesReveals)).join("");
+  const contents = actualProducts.map(item => card(mode === "restricted-detail" ? { ...item, net: "" } : item, usesReveals)).join("");
   const stale = mode === "dynamic" ? [belt, beltAlt, other].map(item => card(item, true, `stale-${item.id}`)).join("") : "";
   return pageState(mode !== "expired-results") + `<main>
     <h1>${stale ? `3 risultati di ricerca per ${beltCode}` : heading}</h1>
@@ -128,7 +130,12 @@ function productFixture(product, mode) {
   ];
   if (product.alternative) rows.push(["Codici alternativi", product.alternative]);
   const details = rows.map(([name, value]) => `<div data-testid="attribute-row"><div>${name}</div><div>${value}</div></div>`).join("");
-  return pageState(true) + `<main><h1>${product.sku}</h1><section id="details"></section></main><script>
+  const panel = mode.startsWith("promo-") || mode === "restricted-detail" ? `<article data-product="detail">
+    <div data-testid="show-net-price"><button type="button" data-read="net">Netto</button></div>
+    <form action="/fixture/cart" method="post"><button>Carrello</button></form>
+  </article>` : "";
+  return pageState(true) + `<main><h1>${product.sku}</h1><section id="details"></section>
+    ${panel}<aside>${card(other, false, "suggested")}</aside></main>${reveals}<script>
     setTimeout(() => { document.getElementById("details").innerHTML = ${JSON.stringify(details)}; }, 300);
   </script>`;
 }
@@ -143,6 +150,7 @@ async function browserFixture(extensionPath, testCases) {
   });
   let mode;
   let partNumber;
+  const tabs = observeSupplierTabs(context, KRAMP_BASE_URL);
   const visits = [];
   const reads = [];
   const unexpected = [];
@@ -166,15 +174,17 @@ async function browserFixture(extensionPath, testCases) {
       if (url.pathname.startsWith("/fixture/reveal/")) {
         const [, , , id, field] = url.pathname.split("/");
         reads.push(`${id}/${field}`);
-        const item = products.get(id);
+        const item = id === "detail" ? air : products.get(id);
         if (!item || (field !== "net" && field !== "stock")) return route.abort();
-        if (mode === "restricted-reveal") return route.fulfill({ status: 403 });
+        if (mode === "restricted-reveal" || mode === "restricted-detail") return route.fulfill({ status: 403 });
         const body = field === "stock" ? '<span data-testid="product-availability">Disponibile a magazzino</span>'
+          : mode === "promo-listing" || id === "detail" ? promo
+          : mode === "promo-detail" ? "<span>4,12 € 3,45 €</span>"
           : mode === "list-only" ? `<span style="text-decoration: line-through">${item.gross}</span>` : `<span>${item.net} Netto</span>`;
         return route.fulfill({ body });
       }
       if (!request.isNavigationRequest()) return route.abort();
-      visits.push({ href: url.href, page: request.frame().page() });
+      visits.push(url.href);
       if (url.pathname === KRAMP_SHOP_PATH) {
         if (mode === "restricted-http") return html(route, "<main>Non disponibile</main>", 429);
         if (mode === "login-redirect") return html(route, '<script>location.replace("https://login.kramp.com/")</script>');
@@ -192,6 +202,7 @@ async function browserFixture(extensionPath, testCases) {
       const { name, query = airCode, status, appStatus = status, paths, actions = [] } = spec;
       mode = name;
       partNumber = query;
+      tabs.reset();
       const before = new Map(context.pages().map(page => [page, page.url()]));
       const start = visits.length;
       const readStart = reads.length;
@@ -209,8 +220,7 @@ async function browserFixture(extensionPath, testCases) {
       const { reply, requestId } = await (await appTab.waitForFunction(() => window.reply && {
         reply: window.reply, requestId: window.requestId,
       }, undefined, { timeout: 35_000 })).jsonValue();
-      const observed = visits.slice(start);
-      const urls = observed.map(visit => visit.href);
+      const urls = visits.slice(start);
       const outcome = validateKrampLookupReply(reply, requestId);
       assert.equal(outcome?.status, status, JSON.stringify({ reply, urls, reads: reads.slice(readStart) }));
       assert.deepEqual(urls, paths, name);
@@ -218,10 +228,7 @@ async function browserFixture(extensionPath, testCases) {
       assert.deepEqual(unexpected, [], "no cart or other write action was triggered");
       assert.ok(!JSON.stringify(reply).includes("fixture-account-marker"));
 
-      if (observed[0]) {
-        assert.ok(!before.has(observed[0].page), "only the worker's own tab visits Kramp");
-        assert.ok(observed.every(visit => visit.page === observed[0].page), "all supplier navigations share one tab");
-      }
+      tabs.verify(urls.length);
       for (const [existing, oldUrl] of before) {
         assert.equal(existing.isClosed(), false, "pre-existing tabs stay open");
         if (existing !== appTab) assert.equal(existing.url(), oldUrl);
@@ -276,6 +283,18 @@ try {
   };
 
   await browserFixture(granted, [
+    ...["promo-listing", "promo-detail"].map(name => ({
+      name, status: "collected", appStatus: "success", paths: [home, airResults, airDetails[0]],
+      actions: ["filter/net", "filter/stock", ...(name === "promo-detail" ? ["detail/net"] : [])],
+      check: ({ offers }, outcome) => {
+        assert.equal(offers.length, 1);
+        assert.equal(offers[0].listPrice.minorUnits, 634);
+        assert.equal(offers[0].customerPrice.minorUnits, 345);
+        assert.equal(offers[0].promotion, true);
+        assert.equal(offers[0].availabilityText, "Disponibile a magazzino");
+        assert.ok(!JSON.stringify(outcome).includes("4,12"));
+      },
+    })),
     { name: "dynamic", status: "collected", appStatus: "success", paths: [home, airResults, ...airDetails],
       actions: [air, pack, other].flatMap(item => [`${item.id}/net`, `${item.id}/stock`]), check: checkAir },
     { name: "next-code", query: beltCode, status: "collected", appStatus: "success", paths: [home, beltResults, ...beltDetails], check: ({ offers }) => {
@@ -299,6 +318,7 @@ try {
     { name: "login-redirect", status: "tab_released", appStatus: "navigation_error", paths: [home] },
     { name: "restricted-http", status: "access_restricted", appStatus: "access_blocked", paths: [home] },
     { name: "restricted-reveal", status: "access_restricted", appStatus: "access_blocked", paths: [home, airResults], actions: ["filter/net"] },
+    { name: "restricted-detail", status: "access_restricted", appStatus: "access_blocked", paths: [home, airResults, airDetails[0]], actions: ["detail/net"] },
     { name: "empty", query: emptyCode, status: "no_matches", paths: [home, krampSearchUrl(emptyCode)] },
     { name: "stale-suffix", query: slashCode, status: "search_unrecognized", appStatus: "extraction_error", paths: [home, krampSearchUrl(slashCode)] },
     { name: "unverified", status: "access_unverified", paths: [home] },

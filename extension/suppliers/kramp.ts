@@ -2,13 +2,14 @@ import { browser, type Browser } from "wxt/browser";
 import {
   KRAMP_EXTENSION_TIMEOUT_MS, isKrampChromeProduct, type KrampChromeProduct, type KrampLookupOutcome, type KrampLookupStatus,
 } from "../../lib/extension/kramp-protocol";
-import { krampPriceLabel, parseKrampAttributes } from "../../lib/suppliers/kramp-parser";
+import { readKrampListings, resolveKrampNet, type KrampAction } from "../../lib/suppliers/kramp-commercial";
+import { parseKrampAttributes } from "../../lib/suppliers/kramp-parser";
 import { krampSearchHeadingEvidence } from "../../lib/suppliers/kramp-search";
 import {
   KRAMP_BASE_URL, KRAMP_HOST_MATCH, KRAMP_MAX_PRODUCTS, KRAMP_SEARCH_PATH, KRAMP_SHOP_URL,
-  krampImageUrl, krampProductUrl, krampSearchUrl,
+  krampProductUrl, krampSearchUrl,
 } from "../../lib/suppliers/kramp-site";
-import { krampDom, type KrampRevealField, type KrampSearchRead, type KrampView } from "./kramp-dom";
+import { krampDom, type KrampView } from "../../lib/suppliers/kramp-dom";
 import { OwnedSupplierTab } from "./owned-tab";
 
 const PAGE_WAIT_MS = 9_000;
@@ -118,7 +119,7 @@ export async function collectKramp(query: string, windowId?: number, cancellatio
     await bounded(() => tab.navigate(href));
   }
 
-  async function observe(tab: OwnedSupplierTab, view: KrampView, reveal?: Parameters<typeof krampDom>[0]["reveal"]) {
+  async function observe(tab: OwnedSupplierTab, view: KrampView, action?: KrampAction) {
     const state = await bounded(() => tab.current());
     const href = state.url;
     if (!href || state.pendingUrl) return undefined;
@@ -129,7 +130,7 @@ export async function collectKramp(query: string, windowId?: number, cancellatio
     const shots = await bounded(() => browser.scripting.executeScript({
       target: lockedDocument ? { tabId: tab.id, documentIds: [lockedDocument] } : { tabId: tab.id, frameIds: [0] },
       func: krampDom,
-      args: [{ href, view, limit: KRAMP_MAX_PRODUCTS, ...(reveal && { reveal }) }],
+      args: [{ href, view, limit: KRAMP_MAX_PRODUCTS, ...action }],
     }).catch(() => []));
     const shot = shots[0];
     if (shots.length !== 1 || shot?.frameId !== 0 || !shot.documentId || !shot.result ||
@@ -189,47 +190,6 @@ export async function collectKramp(query: string, windowId?: number, cancellatio
     }, SEARCH_WAIT_MS);
   }
 
-  async function readCommercialFields(tab: OwnedSupplierTab, initial: KrampSearchRead, heading: string, indexes: number[]) {
-    let current = initial;
-    const clicked: { index: number; field: KrampRevealField }[] = [];
-    async function readGrid() {
-      const read = (await observe(tab, "search"))?.read;
-      if (read?.kind === "search" && !read.gridBusy && read.gridKey === initial.gridKey && read.headings.includes(heading)) {
-        return read;
-      }
-    }
-
-    for (const index of indexes) {
-      for (const field of ["net", "stock"] as const) {
-        const card = current.cards[index];
-        const canReveal = field === "net" ? card?.canRevealNet : card?.canRevealStock;
-        if (!canReveal) continue;
-        const action = { heading, gridKey: initial.gridKey, index, field };
-        const result = await observe(tab, "search", action);
-        if (result?.read.kind === "reveal" && result.read.clicked) {
-          clicked.push({ index, field });
-          await bounded(() => pause(200));
-        }
-        const updated = await waitFor(readGrid, 3_000);
-        if (!updated) throw new LookupStopped("search_unrecognized");
-        current = updated;
-      }
-    }
-
-    if (clicked.length) await waitFor(async () => {
-      const updated = await readGrid();
-      if (!updated) return;
-      current = updated;
-      return clicked.every(({ index, field }) => field === "net"
-        ? Boolean(krampPriceLabel(updated.cards[index]?.customerPriceLabel, "netto"))
-        : Boolean(updated.cards[index]?.availabilityText)) ? true : undefined;
-    }, 3_500);
-
-    const final = await readGrid();
-    if (!final) throw new LookupStopped("search_unrecognized");
-    return final.cards;
-  }
-
   async function readProductAttributes(tab: OwnedSupplierTab) {
     let stable: { key: string; since: number } | undefined;
     return waitFor(async () => {
@@ -273,29 +233,23 @@ export async function collectKramp(query: string, windowId?: number, cancellatio
     if (!search) return outcome("search_unrecognized");
     if (search.outcome === "no_matches") return outcome("no_matches");
 
-    const indexes = new Map<string, number>();
-    for (const [index, card] of search.read.cards.entries()) {
-      const url = krampProductUrl(card.url);
-      if (url && card.supplierArticleCode && card.description && !indexes.has(url)) indexes.set(url, index);
-    }
     candidateCount = Math.min(KRAMP_MAX_PRODUCTS, Math.max(search.count ?? 0, search.read.resultCount));
-    if (!indexes.size) return outcome("search_unrecognized");
-    incomplete = search.read.resultCount > indexes.size || (search.count ?? 0) > indexes.size;
-    const cards = await readCommercialFields(tab, search.read, search.heading, [...indexes.values()]);
+    const cards = await readKrampListings(search.read, search.heading,
+      async action => (await observe(tab, "search", action))?.read);
+    if (!cards?.length) return outcome("search_unrecognized");
+    incomplete = search.read.resultCount > cards.length || (search.count ?? 0) > cards.length;
 
-    for (const [url, index] of indexes) {
-      const card = cards[index];
-      if (!card?.supplierArticleCode || !card.description) continue;
+    for (const card of cards) {
+      const { url, grossPriceLabel, imageUrl } = card;
       await open(tab, url);
       const attributes = await readProductAttributes(tab);
       if (!attributes || (attributes.supplierArticleCode &&
           attributes.supplierArticleCode.toUpperCase() !== card.supplierArticleCode.toUpperCase())) continue;
 
       const { brandLabel, originalCodesLabel, alternativeCodesLabel, unitLabel, packQuantityLabel } = attributes;
-      const grossPriceLabel = krampPriceLabel(card.grossPriceLabel, "lordo");
-      const customerPriceLabel = krampPriceLabel(card.customerPriceLabel, "netto");
+      const net = await resolveKrampNet(card, attributes.supplierArticleCode,
+        async action => (await observe(tab, "product", action))?.read);
       if (!grossPriceLabel) incomplete = true;
-      const imageUrl = krampImageUrl(card.imageUrl);
       const snapshot = {
         url, supplierArticleCode: card.supplierArticleCode, description: card.description,
         ...(brandLabel && { brandLabel }),
@@ -304,7 +258,7 @@ export async function collectKramp(query: string, windowId?: number, cancellatio
         ...(unitLabel && { unitLabel }),
         ...(packQuantityLabel && { packQuantityLabel }),
         ...(grossPriceLabel && { grossPriceLabel }),
-        ...(customerPriceLabel && { customerPriceLabel }),
+        ...net,
         ...(card.availabilityText && { availabilityText: card.availabilityText }),
         ...(imageUrl && { imageUrl }),
       };

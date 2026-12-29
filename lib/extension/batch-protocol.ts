@@ -1,9 +1,11 @@
-import { CHROME_BATCH_LIMIT, isChromeBatchSupplier, type ChromeBatchSupplier } from "../providers/capabilities";
-import { isValidPartNumber } from "../search-input";
-import type { DisplaySupplierLookupResult } from "../suppliers/types";
+import { atLeastVersion, CHROME_BATCH_LIMIT, GRANIT_BATCH_VERSION, supportsMethod, UNIFIED_VERSION } from "../providers/capabilities";
+import { isValidPartNumber, MAX_BATCH_CODES } from "../search-input";
+import type { DisplaySupplierLookupResult, ResultSupplierId } from "../suppliers/types";
 import { EXTENSION_PROTOCOL_VERSION } from "./config";
 import { validateErrezetaLookupReply } from "./errezeta-protocol";
 import { errezetaSearchResponse } from "./errezeta-result";
+import { validateGranitLookupReply } from "./granit-protocol";
+import { granitSearchResponse } from "./granit-result";
 import { isKrampPartNumber, validateKrampLookupReply } from "./kramp-protocol";
 import { krampSearchResponse } from "./kramp-result";
 import { validateTecnoGardenLookupReply } from "./tecnogarden-protocol";
@@ -15,10 +17,11 @@ import {
 export const MAX_ACTIVE_SUPPLIERS = 4;
 export const RUN_LIMIT_MS = 30 * 60_000;
 export const MAX_BATCH_BYTES = 4 * 1024 * 1024;
-export const BATCH_COMMANDS = ["START_BATCH", "GET_BATCH_STATUS", "CANCEL_BATCH", "CLEAR_BATCH", "RESUME_BATCH", "RETRY_LOGIN_TASK"] as const;
+export const BATCH_COMMANDS = ["START_SINGLE", "START_BATCH", "GET_BATCH_STATUS", "CANCEL_BATCH", "CLEAR_BATCH", "RESUME_BATCH", "RETRY_LOGIN_TASK"] as const;
 // Omit the mode on the wire for the original 0.7.0 current-window flow.
-export type BatchSelection = { executionMode?: "separate"; partNumbers: string[]; suppliers: ChromeBatchSupplier[] };
+export type BatchSelection = { executionMode?: "separate"; partNumbers: string[]; suppliers: ResultSupplierId[] };
 export type BatchOperation =
+  | ({ type: "START_SINGLE" } & BatchSelection)
   | ({ type: "START_BATCH" } & BatchSelection)
   | { type: "GET_BATCH_STATUS"; batchId: string; revision?: number }
   | { type: "RESUME_BATCH"; batchId: string; revision: number }
@@ -30,13 +33,20 @@ function isRevision(value: unknown): value is number {
   return typeof value === "number" && Number.isSafeInteger(value) && value >= 1;
 }
 
-export function batchSelection(codes: unknown, sites: unknown, limit: PilotLimit = CHROME_BATCH_LIMIT): BatchSelection | undefined {
-  if (!Array.isArray(sites) || sites.length < 1 || sites.length > MAX_ACTIVE_SUPPLIERS ||
-      !sites.every(isChromeBatchSupplier) || new Set(sites).size !== sites.length ||
-      !Array.isArray(codes) || codes.length < 2 || codes.length > (limit === 40 ? 40 : 10) ||
+export function batchSelection(codes: unknown, sites: unknown, limit: PilotLimit = CHROME_BATCH_LIMIT, executionMode?: unknown): BatchSelection | undefined {
+  if (executionMode !== undefined && executionMode !== "separate") return;
+  if (!Array.isArray(codes) || codes.length < 1 || codes.length > (limit === 40 ? 40 : 10) ||
+      !Array.isArray(sites) || sites.length < 1 || sites.length > MAX_ACTIVE_SUPPLIERS ||
+      !sites.every(site => supportsMethod(site, "chrome_extension", codes.length > 1, executionMode === "separate")) ||
+      (sites.includes("granit") && codes.length > MAX_BATCH_CODES) || new Set(sites).size !== sites.length ||
       !codes.every(isValidPartNumber) || new Set(codes).size !== codes.length ||
       (sites.includes("kramp") && !codes.every(isKrampPartNumber))) return;
-  return { partNumbers: [...codes], suppliers: [...sites] };
+  return { partNumbers: [...codes], suppliers: [...sites], ...(executionMode && { executionMode }) };
+}
+
+export function supportsSelectionVersion(selection: BatchSelection, version: string) {
+  if (selection.partNumbers.length === 1) return atLeastVersion(version, UNIFIED_VERSION);
+  return !selection.suppliers.includes("granit") || atLeastVersion(version, GRANIT_BATCH_VERSION);
 }
 
 export function batchRequest(operation: BatchOperation, requestId: string) {
@@ -44,7 +54,7 @@ export function batchRequest(operation: BatchOperation, requestId: string) {
 }
 
 export function validateBatchRequest(value: unknown, sender: ExternalMessageSender, limit: PilotLimit = CHROME_BATCH_LIMIT) {
-  const start = isRecord(value) && value.type === "START_BATCH";
+  const start = isRecord(value) && (value.type === "START_BATCH" || value.type === "START_SINGLE");
   const validation = validateExternalEnvelope(value, sender, start ? (limit === 40 ? 16384 : 4096) : undefined);
   if (!validation.ok) return validation;
   const { message, requestId, origin } = validation;
@@ -52,13 +62,12 @@ export function validateBatchRequest(value: unknown, sender: ExternalMessageSend
     return { ok: false as const, requestId, code: "INVALID_ORIGIN" as const, message: "Expected top-level app page." };
   }
   const { type, batchId } = message;
-  if (type === "START_BATCH") {
+  if (type === "START_BATCH" || type === "START_SINGLE") {
     const separate = message.executionMode === "separate";
     const keys = ["partNumbers", "protocolVersion", "requestId", "suppliers", "type"];
     if (separate) keys.unshift("executionMode");
-    const selection = batchSelection(message.partNumbers, message.suppliers, limit);
-    if (selection && hasExactKeys(message, keys)) {
-      if (separate) selection.executionMode = "separate";
+    const selection = batchSelection(message.partNumbers, message.suppliers, limit, message.executionMode);
+    if (selection && (type === "START_SINGLE") === (selection.partNumbers.length === 1) && hasExactKeys(message, keys)) {
       return { ok: true as const, origin, request: batchRequest({ type, ...selection }, requestId) };
     }
   }
@@ -84,7 +93,7 @@ export type TaskState = "pending" | "running" | "completed" | "failed" | "cancel
 export interface BatchTask {
   id: string;
   retryRevision?: number;
-  supplier: ChromeBatchSupplier;
+  supplier: ResultSupplierId;
   query: string;
   state: TaskState;
   startedAt: number | null;
@@ -104,7 +113,7 @@ export interface ChromeBatchView extends ChromeBatch {
   tasks: (BatchTask & { result?: DisplaySupplierLookupResult })[];
 }
 
-export function batchCounts(batch: ChromeBatch) {
+export function batchCounts(batch: { tasks: readonly Pick<BatchTask, "state">[] }) {
   const counts = {
     total: batch.tasks.length, pending: 0, running: 0, completed: 0, failed: 0, cancelled: 0,
     intervention: 0, interrupted: 0, suspended: 0, storage_limit: 0,
@@ -113,7 +122,7 @@ export function batchCounts(batch: ChromeBatch) {
   return counts;
 }
 
-export function unfinished(task: BatchTask) {
+export function unfinished(task: Pick<BatchTask, "state">) {
   return task.state === "running" || task.state === "pending";
 }
 
@@ -143,6 +152,10 @@ export function readTaskReply(task: BatchTask, version: string) {
     case "errezeta": {
       const outcome = validateErrezetaLookupReply(reply, id);
       return outcome && errezetaSearchResponse(query, outcome, start, end).results[0];
+    }
+    case "granit": {
+      const outcome = validateGranitLookupReply(reply, id);
+      return outcome && granitSearchResponse(query, outcome, start, end).results[0];
     }
     case "kramp": {
       const outcome = validateKrampLookupReply(reply, id);
@@ -194,8 +207,8 @@ export function readBatch(value: unknown, version: string, limit: PilotLimit = C
   if (!hasExactKeys(value, keys.sort()) ||
       !isRequestId(value.batchId) || value.batchId.length > 44 || !timestamp(value.startedAt) ||
       !Array.isArray(value.tasks) || (serializedByteLength(value) ?? Infinity) > MAX_BATCH_BYTES) return;
-  const selection = batchSelection(value.partNumbers, value.suppliers, limit);
-  if (!selection) return;
+  const selection = batchSelection(value.partNumbers, value.suppliers, limit, value.executionMode);
+  if (!selection || !supportsSelectionVersion(selection, version)) return;
   const expected = batchTasks(value.batchId, selection);
   if (value.tasks.length !== expected.length) return;
   const tasks: ChromeBatchView["tasks"] = [];
@@ -238,7 +251,6 @@ export function readBatch(value: unknown, version: string, limit: PilotLimit = C
   }
   if (tasks.some(task => task.state === "cancelled") && tasks.some(task => unfinished(task) || task.state === "suspended")) return;
   const batch: ChromeBatchView = { ...selection, tasks, batchId: value.batchId, startedAt: value.startedAt };
-  if (value.executionMode === "separate") batch.executionMode = "separate";
   if (isRevision(value.revision)) batch.revision = value.revision;
   if (value.cleanupUnverified === true) batch.cleanupUnverified = true;
   if (interruption !== undefined) {
@@ -270,7 +282,8 @@ export function validateBatchReply(value: unknown, operation: BatchOperation, re
   if (operation.type === "CLEAR_BATCH") return value.batch === null ? true : undefined;
   const batch = readBatch(value.batch, version);
   if (!batch) return;
-  if (operation.type === "START_BATCH") {
+  if (operation.type === "START_BATCH" || operation.type === "START_SINGLE") {
+    if ((operation.type === "START_SINGLE") !== (batch.partNumbers.length === 1)) return;
     if (batch.executionMode !== operation.executionMode || JSON.stringify(batch.partNumbers) !== JSON.stringify(operation.partNumbers) ||
         JSON.stringify(batch.suppliers) !== JSON.stringify(operation.suppliers)) return;
   } else if (batch.batchId !== operation.batchId || (operation.type === "CANCEL_BATCH" && batch.tasks.some(unfinished)) ||

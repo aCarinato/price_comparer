@@ -28,6 +28,7 @@ const NAVIGATION_WAIT_MS = 15_000;
 const SESSION_SETTLE_MS = 1_500;
 const RESULTS_SETTLE_MS = 600;
 const PARTIAL_RESULTS_SETTLE_MS = 2_500;
+const COMMERCIAL_WAIT_MS = 12_000;
 const pause = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms));
 const LOGIN_PATH = /\/(?:accedi|login)(?:\/|$)/i;
 const CHALLENGE_PATH = /^\/cdn-cgi\/challenge-platform(?:\/|$)/;
@@ -58,9 +59,16 @@ function normalizeProduct(product: GranitProductSnapshot): GranitProductSnapshot
 
 type PageRead = { documentId: string; page: GranitPage; pathname: string };
 
+function missingAllPrices(products: GranitProductSnapshot[]) {
+  return products.some(product => !granitStatusWithoutPrices(product.availabilityText)) &&
+    products.every(product => !product.listPriceLabel && !product.customerPriceLabel);
+}
+
 export async function collectGranit(
   query: string,
-  { windowId, openerTabId, foreground }: { windowId?: number; openerTabId?: number; foreground?: boolean } = {},
+  { windowId, openerTabId, foreground, cancellation }: {
+    windowId?: number; openerTabId?: number; foreground?: boolean; cancellation?: AbortSignal;
+  } = {},
 ): Promise<GranitLookupOutcome> {
   const startedAt = Date.now();
   const controller = new AbortController();
@@ -68,6 +76,9 @@ export async function collectGranit(
   const stop = (status: GranitLookupStatus) => {
     if (!signal.aborted) controller.abort(new LookupStopped(status));
   };
+  const cancel = () => stop("navigation_error");
+  cancellation?.addEventListener("abort", cancel, { once: true });
+  if (cancellation?.aborted) cancel();
   const timeout = setTimeout(() => stop("timeout"), GRANIT_EXTENSION_TIMEOUT_MS);
   let ownedTab: OwnedSupplierTab | undefined;
   let keepResultsTab = false;
@@ -157,20 +168,36 @@ export async function collectGranit(
   }
 
   async function waitForPage(
-    finished: (read: PageRead) => boolean,
+    finished: (read: PageRead, waitingForCommercial: boolean) => boolean,
     searchQuery?: string,
   ): Promise<PageRead | undefined> {
-    const until = Date.now() + NAVIGATION_WAIT_MS;
+    let until = Date.now() + NAVIGATION_WAIT_MS;
+    let commercialUntil: number | undefined;
+    let inspectCommercial = false;
     while (Date.now() < until) {
       const tab = await currentTab();
       const parsed = typeof tab.url === "string" && tab.url ? URL.parse(tab.url) : null;
       if (parsed?.origin === GRANIT_BASE_URL && isOwnedLocation(parsed.href)) {
         const pathname = parsed.pathname.replace(/\/$/, "") || "/";
         if (CHALLENGE_PATH.test(pathname)) throw new LookupStopped("access_restricted");
-        const shot = await runDom(parsed.pathname, pathname === GRANIT_SEARCH_PATH ? searchQuery : undefined);
+        const shot = await runDom(parsed.pathname, pathname === GRANIT_SEARCH_PATH ? searchQuery : undefined, inspectCommercial);
         if (tab.status === "complete" && !tab.pendingUrl && shot?.result?.kind === "page" && shot.documentId) {
           const read = { documentId: shot.documentId, page: shot.result, pathname: parsed.pathname };
-          if (finished(read)) return read;
+          const search = read.page.search;
+          const now = Date.now();
+          if (foreground && search && commercialUntil === undefined) {
+            // A slow navigation must not consume the time reserved for the price widgets.
+            commercialUntil = now + COMMERCIAL_WAIT_MS;
+            until = Math.max(until, commercialUntil + PARTIAL_RESULTS_SETTLE_MS + RESULTS_SETTLE_MS);
+          }
+          if (finished(read, commercialUntil !== undefined && now < commercialUntil)) {
+            if (!inspectCommercial && search && missingAllPrices(search.products)) {
+              // Validate the diagnostic read like any other poll. Prices can arrive on this read too.
+              inspectCommercial = true;
+              continue;
+            }
+            return read;
+          }
         }
       }
       await bounded(() => pause(150));
@@ -193,7 +220,9 @@ export async function collectGranit(
   }
 
   try {
+    signal.throwIfAborted();
     ownedTab = await OwnedSupplierTab.create({
+      cancellation,
       windowId,
       openerTabId,
       foreground,
@@ -201,6 +230,7 @@ export async function collectGranit(
       isUrlUnavailable: tab => !opening && tab.status === "complete" && !tab.url && !tab.pendingUrl,
       onTerminal: onTabTerminal,
     });
+    signal.throwIfAborted();
     if (!ownedTab) return outcome("navigation_error");
     browser.permissions.onRemoved.addListener(onPermissionRemoved);
 
@@ -216,7 +246,7 @@ export async function collectGranit(
 
     let stable: { key: string; since: number } | undefined;
     const checkSession = waitForSession();
-    const searchResult = await waitForPage(read => {
+    const searchResult = await waitForPage((read, waitingForCommercial) => {
       if (read.documentId === home.documentId) return false;
       if (read.pathname.replace(/\/$/, "") === GRANIT_SEARCH_PATH) {
         allowedPaths.delete("/");
@@ -232,13 +262,13 @@ export async function collectGranit(
         stable = undefined;
         return false;
       }
-      const key = JSON.stringify([read.documentId, search]);
+      const key = JSON.stringify([read.documentId, search.products, search.candidateCount, search.noMatches, search.alternativeQuery]);
       if (stable?.key !== key) stable = { key, since: Date.now() };
-      // Commercial fields can populate after the titles and references have settled.
-      const complete = search.products.length === search.candidateCount && search.products.every(product =>
-        granitStatusWithoutPrices(product.availabilityText) ||
-        Boolean(product.listPriceLabel && product.customerPriceLabel && product.vatLabel && product.packLabel && product.availabilityText),
-      );
+      const expected = search.products.filter(product => !granitStatusWithoutPrices(product.availabilityText));
+      // Cards populate independently. A stable title or a gross price alone can precede the net price and stock.
+      if (waitingForCommercial && expected.some(product => !product.customerPriceLabel || !product.availabilityText)) return false;
+      const complete = search.products.length === search.candidateCount && expected.every(product =>
+        product.listPriceLabel && product.customerPriceLabel && product.vatLabel && product.packLabel && product.availabilityText);
       return Date.now() - stable.since >= (complete ? RESULTS_SETTLE_MS : PARTIAL_RESULTS_SETTLE_MS);
     }, query);
     if (!searchResult) return outcome("search_unrecognized");
@@ -251,12 +281,8 @@ export async function collectGranit(
     }
     candidateCount = search.candidateCount;
     const products = search.products.map(normalizeProduct).filter(product => product !== undefined);
-    if (products.some(product => !granitStatusWithoutPrices(product.availabilityText)) &&
-        products.every(product => !product.listPriceLabel && !product.customerPriceLabel)) {
-      const sample = await runDom(searchResult.pathname, query, true);
-      const layout = sample?.documentId === searchResult.documentId && sample.result?.kind === "page"
-        ? sample.result.search?.commercialDiagnostic
-        : undefined;
+    if (missingAllPrices(products)) {
+      const layout = search.commercialDiagnostic;
       console.info(`[Granit] Dati commerciali ${JSON.stringify({ productCount: products.length, layout: layout ?? null })}`);
       // The visible results can be inspected directly once a partial lookup finishes.
       keepResultsTab = foreground === true;
@@ -268,8 +294,9 @@ export async function collectGranit(
     if (reason instanceof LookupStopped) return outcome(reason.status);
     return outcome("navigation_error");
   } finally {
+    cancellation?.removeEventListener("abort", cancel);
     clearTimeout(timeout);
-    if (ownedTab && !keepResultsTab) await Promise.race([ownedTab.closeIfOwned({ returnToOpener }), pause(1_000)]);
+    if (ownedTab && !keepResultsTab) await Promise.race([ownedTab.closeIfOwned({ returnToOpener: returnToOpener || Boolean(cancellation) }), pause(1_000)]);
     ownedTab?.dispose();
     browser.permissions.onRemoved.removeListener(onPermissionRemoved);
   }

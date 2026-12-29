@@ -12,7 +12,16 @@ const authDirectory = join(directory, ".auth");
 const authPath = join(authDirectory, "kramp.json");
 const initialDirectory = process.cwd();
 const signedIn = '<script id="__NEXT_DATA__" type="application/json">{"props":{"pageProps":{"isLoggedIn":true}}}</script>';
+const promo = '<del>4,12 €</del><strong>3,45 €</strong><div>Risparmia 16 %</div>';
+const reveal = `<button data-testid="show-net-price-show-lazy-reveal" type="button" onclick="
+  const panel = this.parentElement;
+  panel.textContent = 'Caricamento';
+  setTimeout(() => panel.innerHTML = '${promo}', 450);
+">Netto</button>`;
 const scenarios = [
+  ...["listing", "detail"].map(source => ({
+    query: "698369", sku: "698369", reference: "698369", pack: 1, match: "exact_reference", promo: source,
+  })),
   { query: "698369", sku: "698369", reference: "698369", pack: 1, match: "exact_reference" },
   { query: "35061504", sku: "1350615040LC", reference: "35061504/0", pack: 6, match: "uncertain", missingNet: true },
   { query: "182004340/10", sku: "1820043401", reference: "182004340/1", pack: 1, match: "uncertain", stale: "182004340/1" },
@@ -32,8 +41,9 @@ function searchPage(scenario, productUrl) {
   const card = `<article data-testid="products-item">
     <a href="${productUrl}"><span data-testid="item-tile-title">${sku}</span></a>
     <span data-testid="item-tile-description">Ricambio fixture</span>
-    <span data-testid="gross-price">21,50 € Lordo</span>
-    <span data-testid="show-net-price">${missingNet ? "<del>21,50 €</del>" : "16,40 € Netto"}</span>
+    <span data-testid="gross-price">${scenario.promo ? "6,34" : "21,50"} € Lordo</span>
+    <div data-testid="show-net-price">${scenario.promo === "listing" ? reveal
+      : scenario.promo === "detail" ? "<s>4,12 €</s>" : missingNet ? "<del>21,50 €</del>" : "16,40 € Netto"}</div>
     <span data-testid="show-stock"><span data-testid="product-availability">Disponibile</span></span>
   </article>`;
   return `<main>
@@ -46,12 +56,16 @@ function searchPage(scenario, productUrl) {
   </main>`;
 }
 
-function productPage({ sku, reference, pack }) {
+function productPage({ sku, reference, pack, promo }) {
   const attributes = [
     ["Codice articolo", sku], ["Codice originale", reference],
     ["Unità", "Ciascuno"], ["Quantità per confezione", `${pack} pz.`],
   ];
-  return attributes.map(([label, value]) => `<div data-testid="attribute-row"><div>${label}</div><div>${value}</div></div>`).join("");
+  const rows = attributes.map(([label, value]) => `<div data-testid="attribute-row"><div>${label}</div><div>${value}</div></div>`).join("");
+  return `<main>${rows}
+    ${promo === "detail" ? `<div data-testid="show-net-price">${reveal}</div>` : ""}
+    <aside><div data-testid="products-item"><div data-testid="show-net-price">0,01 €</div></div></aside>
+  </main>`;
 }
 
 try {
@@ -104,7 +118,7 @@ try {
     try {
       const result = await krampAdapter.lookup(scenario.query);
       const status = scenario.restriction ? "access_blocked" : scenario.noMatches ? "no_matches" : scenario.missingNet ? "partial" : "success";
-      const label = `${scenario.query} ${status}`;
+      const label = `${scenario.query} ${status}${scenario.promo ? " promo " + scenario.promo : ""}`;
       assert.equal(result.status, status, `${label} (${result.diagnostics?.map(item => item.code).join(", ")})`);
       assert.equal(result.run.method, "deterministic");
       assert.deepEqual(unexpected, [], label);
@@ -115,8 +129,9 @@ try {
         assert.equal(offer.supplierArticleCode, scenario.sku);
         assert.deepEqual(offer.manufacturerReferences, [scenario.reference]);
         assert.equal(offer.matchKind, scenario.match);
-        assert.equal(offer.listPrice?.minorUnits, 2150);
-        assert.equal(offer.customerPrice?.minorUnits, scenario.missingNet ? undefined : 1640);
+        assert.equal(offer.listPrice?.minorUnits, scenario.promo ? 634 : 2150);
+        assert.equal(offer.customerPrice?.minorUnits, scenario.promo ? 345 : scenario.missingNet ? undefined : 1640);
+        assert.equal(offer.promotion, scenario.promo ? true : undefined);
         assert.equal(offer.packQuantity, scenario.pack);
         assert.equal(offer.rawLabels["Unità"], "Ciascuno");
         assert.equal(offer.availabilityText, "Disponibile");

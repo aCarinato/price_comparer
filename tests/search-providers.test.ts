@@ -31,6 +31,7 @@ test("capabilities match installed adapters, batch support and foreground Granit
   assert.ok(SUPPLIER_IDS.every(id => supportsMethod(id, "chrome_extension")));
   for (const id of SUPPLIER_IDS) {
     assert.equal(supportsMethod(id, "chrome_extension", true), id !== "granit");
+    assert.ok(supportsMethod(id, "chrome_extension", true, true));
     assert.equal(supportsMethod(id, "agent", true), false);
     assert.equal(supportsMethod(id, "deterministic", true), id !== "granit");
   }
@@ -50,9 +51,9 @@ test("unsupported combinations and unavailable Chrome never reach a local search
   await assert.rejects(executeSearch({ ...input, extensionVersion: "0.5.0" }), /0\.6\.0/);
   await assert.rejects(executeSearch({ ...input, method: "agent", suppliers: ["kramp"] }), /Fornitori/);
   await assert.rejects(executeSearch({ ...input, method: "deterministic", suppliers: ["granit"] }), /Fornitori/);
-  for (const method of ["agent", "chrome_extension"] as const) {
-    await assert.rejects(executeSearch({ ...input, method, partNumbers: [query, "1"] }), /Playwright/);
-  }
+  await assert.rejects(executeSearch({ ...input, method: "agent", partNumbers: [query, "1"] }), /Playwright/);
+  await assert.rejects(executeSearch({ ...input, extensionVersion: "0.8.4", partNumbers: [query, "1"] }), /Finestra separata/);
+  await assert.rejects(executeSearch({ ...input, extensionVersion: "0.8.3", separateWindow: true, partNumbers: [query, "1"] }), /0\.8\.4/);
   assert.equal(request.mock.callCount(), 0);
 });
 

@@ -173,6 +173,25 @@ test("Granit sale units preserve VAT and leave an unlabeled net price and packag
   assert.equal(new URL(offer.productUrl).searchParams.get("q"), query);
 });
 
+test("Granit counts missing net prices separately from on-request and discontinued products", () => {
+  const now = "2026-12-29T16:00:00.000Z";
+  const unpriced = { title: "Filtro", references: "698369" };
+  const [result] = granitSearchResponse("698368", {
+    status: "collected", candidateCount: 5, durationMs: 12500, alternativeQuery: "698369",
+    products: [
+      fixture,
+      { ...unpriced, supplierCode: "GR-1" },
+      { ...unpriced, supplierCode: "GR-2", listPriceLabel: "18,00 €" },
+      { ...unpriced, supplierCode: "GR-3", availabilityText: "da richiedere" },
+      { ...unpriced, supplierCode: "GR-4", availabilityText: "non più fornibile" },
+    ],
+  }, now, now).results;
+  assert.equal(result.status, "partial");
+  assert.match(result.message ?? "", /codice alternativo 698369.*Prezzo netto non rilevato per 2 offerte/);
+  assert.equal(result.offers[1].customerPrice, undefined);
+  assert.equal(result.offers[2].customerPrice, undefined);
+});
+
 test("Granit preserves grouped references and explicit pack quantities across the returned cards", () => {
   const query = "698369";
   const now = "2026-12-28T16:37:47.000Z";

@@ -30,6 +30,12 @@ function collectedStatus(offers: Offer[], candidateCount: number, alternativeMes
   if (offers.length === 0) {
     return ["extraction_error", "I risultati Granit erano visibili, ma l’estensione non ha riconosciuto le schede prodotto."];
   }
+  const missingNet = offers.filter(offer => offer.incompleteFields.includes("customerPrice")).length;
+  if (missingNet) {
+    const count = missingNet === 1 ? "1 offerta" : `${missingNet} offerte`;
+    const warning = `Prezzo netto non rilevato per ${count}. Controlla i prezzi su Granit.`;
+    return ["partial", alternativeMessage ? `${alternativeMessage} ${warning}` : warning];
+  }
   const incomplete = offers.length < candidateCount || offers.some(offer => offer.incompleteFields.length > 0);
   if (alternativeMessage) {
     return ["partial", alternativeMessage, incomplete ? undefined : "search_results_confirmed"];

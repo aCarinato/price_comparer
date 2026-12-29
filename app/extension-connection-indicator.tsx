@@ -1,22 +1,55 @@
-import { useEffect, useState } from "react";
-import { chromeAccess, detectChromeExtension, type ExtensionConnectionResult } from "@/lib/extension/client";
+import { useCallback, useEffect, useState } from "react";
+import type { ChromeBatchView } from "@/lib/extension/batch-protocol";
+import type { SessionStatus } from "@/lib/extension/access-protocol";
+import { checkChromeSession, chromeAccess, detectChromeExtension, type ExtensionConnectionResult } from "@/lib/extension/client";
 import { EXTENSION_PROTOCOL_VERSION } from "@/lib/extension/config";
-import { atLeastVersion, COMPARISON_VERSION, SUPPLIER_IDS } from "@/lib/providers/capabilities";
+import { atLeastVersion, COMPARISON_VERSION, SUPPLIER_IDS, UNIFIED_VERSION } from "@/lib/providers/capabilities";
 import type { ResultSupplierId } from "@/lib/suppliers/types";
 import styles from "./page.module.css";
 
 type ConnectionState = { status: "checking" } | ExtensionConnectionResult;
 type Permissions = Partial<Record<ResultSupplierId, boolean>>;
 
-export function useChromeAccess(active: boolean) {
+type Session = { status: SessionStatus | "checking"; checkedAt: number; source: "check" | "search" };
+type Sessions = Partial<Record<ResultSupplierId, Session>>;
+// Limit reuse on reselection, never erase the last observation or schedule a portal visit.
+const SESSION_REUSE_MS = 120_000;
+
+function observeSearch(current: Sessions, batch: ChromeBatchView): Sessions {
+  const next = { ...current };
+  // Retries can finish out of input order. Replayed snapshots must not replace a newer check.
+  const tasks = batch.tasks.filter(t => t.result && t.finishedAt)
+    .sort((a, b) => a.finishedAt! - b.finishedAt!);
+  for (const { supplier, finishedAt, result, state } of tasks) {
+    const prior = next[supplier];
+    if (!result || !finishedAt || (prior && prior.checkedAt >= finishedAt)) continue;
+    let status: SessionStatus;
+    if (result.status === "access_blocked") status = "access_restricted";
+    else if (result.status === "login_required") status = "login_required";
+    else if (result.status === "access_unverified") status = "unknown";
+    else if (state === "completed") {
+      // Only Tecno Garden allows a public catalogue. Require a customer price there.
+      const verified = supplier !== "tecnogarden" ||
+        result.offers.some(offer => offer.customerPrice?.minorUnits !== undefined);
+      if (!verified && prior?.status === "authenticated") continue;
+      status = verified ? "authenticated" : "unknown";
+    } else continue;
+    next[supplier] = { status, checkedAt: finishedAt, source: "search" };
+  }
+  return next;
+}
+
+export function useChromeAccess() {
   const [connection, setConnection] = useState<ConnectionState>({ status: "checking" });
   const [permissions, setPermissions] = useState<Permissions>({});
+  const [sessions, setSessions] = useState<Sessions>({});
   const [revision, setRevision] = useState(0);
   const version = connection.status === "connected" ? connection.extensionVersion : undefined;
 
   function refresh() {
     setConnection({ status: "checking" });
     setPermissions({});
+    setSessions({});
     setRevision(current => current + 1);
   }
 
@@ -24,31 +57,56 @@ export function useChromeAccess(active: boolean) {
     let stopped = false;
     void detectChromeExtension().then(async result => {
       if (stopped) return;
-      setConnection(result);
-      if (!active || result.status !== "connected" || !atLeastVersion(result.extensionVersion, COMPARISON_VERSION)) return;
-      // These only read Chrome permissions. They never open a supplier or request access.
-      for (const supplier of SUPPLIER_IDS) {
+      if (result.status === "connected" && atLeastVersion(result.extensionVersion, COMPARISON_VERSION)) {
+        // Read local grants before the method click. This never visits a supplier.
         try {
-          const granted = await chromeAccess({ type: "CHECK_SUPPLIER_PERMISSION", supplier }, result.extensionVersion);
-          if (stopped) return;
-          setPermissions(current => ({ ...current, [supplier]: granted }));
+          const grants = await Promise.all(SUPPLIER_IDS.map(async supplier =>
+            [supplier, await chromeAccess({ type: "CHECK_SUPPLIER_PERMISSION", supplier }, result.extensionVersion)] as const));
+          if (!stopped) setPermissions(Object.fromEntries(grants));
         } catch {
           if (!stopped) setConnection({ status: "unavailable", message: "Verifica dei permessi non riuscita. Ricarica l’estensione." });
           return;
         }
       }
+      if (!stopped) setConnection(result);
     });
     return () => { stopped = true; };
-  }, [active, revision]);
+  }, [revision]);
+
+  function forget(supplier: ResultSupplierId) {
+    setSessions(current => {
+      const next = { ...current };
+      delete next[supplier];
+      return next;
+    });
+  }
+
+  async function verify(supplier: ResultSupplierId, force = false) {
+    const prior = sessions[supplier];
+    if (!version || !atLeastVersion(version, UNIFIED_VERSION) || !permissions[supplier] ||
+        prior?.status === "checking" || (!force && (prior?.status === "access_restricted" ||
+        (prior?.status === "authenticated" && Date.now() - prior.checkedAt < SESSION_REUSE_MS)))) return;
+    setSessions(current => ({ ...current, [supplier]: { status: "checking", checkedAt: Date.now(), source: "check" } }));
+    const status = await checkChromeSession(supplier, version).catch(() => "unavailable" as const);
+    if (status === "permission_denied") setPermissions(current => ({ ...current, [supplier]: false }));
+    const checkedAt = Date.now();
+    setSessions(current => ({ ...current, [supplier]: { status, checkedAt, source: "check" } }));
+  }
+
+  const observe = useCallback((batch: ChromeBatchView) => {
+    setSessions(current => observeSearch(current, batch));
+  }, []);
 
   async function enable(supplier: ResultSupplierId) {
     if (!version) return false;
+    forget(supplier);
     const granted = await chromeAccess({ type: "ENABLE_SUPPLIER", supplier }, version);
     setPermissions(current => ({ ...current, [supplier]: granted }));
     return granted;
   }
 
-  return { connection, version, permissions, refresh, enable };
+  const checking = Object.values(sessions).some(s => s.status === "checking");
+  return { connection, version, permissions, refresh, enable, sessions, verify, checking, observe };
 }
 
 export default function ExtensionConnectionIndicator({ connection, refresh, disabled }: {

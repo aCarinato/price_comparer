@@ -55,6 +55,10 @@ export function granitDom(options: GranitDomOptions): GranitDomResult {
     firstVisible(document, 'iframe[src*="challenges.cloudflare.com"], iframe[title*="captcha" i], input[name="cf-turnstile-response"], .cf-turnstile, #challenge-stage, form#challenge-form, .g-recaptcha')
   ) return { kind: "restricted" };
 
+  const status = (performance.getEntriesByType("navigation")[0] as PerformanceNavigationTiming | undefined)?.responseStatus;
+  if (status === 403 || status === 429) return { kind: "restricted" };
+  if (status === 401) return { kind: "login_required" };
+
   const accountControl = Array.from(document.querySelectorAll<HTMLElement>("a, button")).some(element => {
     if (!visible(element)) return false;
     const href = element instanceof HTMLAnchorElement ? element.getAttribute("href") ?? "" : "";

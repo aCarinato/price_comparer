@@ -1,11 +1,11 @@
 import {
   batchSelection, batchTasks, MAX_ACTIVE_SUPPLIERS, MAX_BATCH_BYTES, RUN_LIMIT_MS, readBatch, readTaskReply,
-  retryableLogins, taskRequestId, taskResultState, unfinished,
+  retryableLogins, supportsSelectionVersion, taskRequestId, taskResultState, unfinished,
   type BatchSelection, type BatchTask, type ChromeBatch, type PilotLimit,
 } from "../../lib/extension/batch-protocol";
 import { EXTENSION_ALLOWED_APP_ORIGINS } from "../../lib/extension/config";
 import { isRequestId, serializedByteLength } from "../../lib/extension/protocol";
-import { SUPPLIERS, type ChromeBatchSupplier } from "../../lib/providers/capabilities";
+import { SUPPLIERS } from "../../lib/providers/capabilities";
 
 export interface BatchOwner {
   origin: string;
@@ -21,6 +21,7 @@ export interface ExecutionWindow {
 export interface ExecutionWindows {
   open(): Promise<ExecutionWindow | undefined>;
   verify(window: ExecutionWindow): Promise<boolean>;
+  canStartForeground(window: ExecutionWindow): Promise<boolean>;
   close(window: ExecutionWindow): Promise<boolean | void>;
 }
 
@@ -42,11 +43,11 @@ interface SchedulerOptions {
   load(): Promise<StoredRun | undefined>;
   used(requestId: string): Promise<boolean>;
   save(run: StoredRun | undefined, requestId?: string): Promise<void>;
-  lookup(task: BatchTask, windowId: number, signal: AbortSignal): Promise<unknown>;
+  lookup(task: BatchTask, windowId: number, signal: AbortSignal, openerTabId: number): Promise<unknown>;
   schedule(delayMs: number | undefined): void;
   now(): number;
   concurrency?: number;
-  delayMs?(supplier: ChromeBatchSupplier): number;
+  delayMs?(supplier: BatchTask["supplier"]): number;
   limit?: PilotLimit;
   openTimeoutMs?: number;
 }
@@ -279,13 +280,11 @@ export class BatchScheduler {
 
   start(owner: BatchOwner, requestId: string, selection: BatchSelection) {
     return this.serialize(async () => {
-      const grant = batchSelection(selection.partNumbers, selection.suppliers, this.options.limit);
+      const grant = batchSelection(selection.partNumbers, selection.suppliers, this.options.limit, selection.executionMode);
       if (!grant || !isRequestId(requestId) || this.busy || await this.options.used(requestId)) return;
+      if (!supportsSelectionVersion(grant, this.options.version)) return;
       if (this.options.ownerPresent && !await this.options.ownerPresent(owner)) return;
-      if (selection.executionMode === "separate") {
-        if (!this.options.windows) return;
-        grant.executionMode = "separate";
-      }
+      if (grant.executionMode && !this.options.windows) return;
       const batchId = crypto.randomUUID();
       const batch: ChromeBatch = {
         batchId, ...grant,
@@ -378,6 +377,7 @@ export class BatchScheduler {
       }
       const limit = Math.min(MAX_ACTIVE_SUPPLIERS, Math.max(1, this.options.concurrency ?? MAX_ACTIVE_SUPPLIERS));
       const claims: BatchTask[] = [];
+      let pauseGranit = false;
       let nextDelay: number | undefined;
       for (const supplier of run.batch.suppliers) {
         if (this.controllers.size + claims.length >= limit) break;
@@ -387,15 +387,28 @@ export class BatchScheduler {
         if (!task) continue;
         // A retry can replace the most recent task, regardless of its row.
         const last = Math.max(run.retryFinishedAt ?? -Infinity, ...queue.map(t => t.finishedAt ?? -Infinity));
-        const pace = this.options.delayMs?.(supplier) ?? SUPPLIERS[supplier].chromeBatchDelayMs;
+        const pace = this.options.delayMs?.(supplier) ?? SUPPLIERS[supplier].chromeBatchDelayMs ?? 0;
         if (last + pace > now) {
           nextDelay = Math.min(nextDelay ?? Infinity, last + pace - now);
           continue;
         }
+        // Between Granit codes the progress page must be selected again. Never
+        // take the foreground back from a user tab or use the app as fallback.
+        if (supplier === "granit" && run.batch.partNumbers.length > 1 &&
+            (!run.execution || !this.options.windows ||
+              !await bounded(this.options.windows.canStartForeground(run.execution), 3000, false))) {
+          pauseGranit = true;
+          continue;
+        }
         claims.push({ ...task, state: "running", startedAt: now });
       }
-      if (claims.length) {
-        const tasks = run.batch.tasks.map(task => claims.find(c => c.id === task.id) ?? task);
+      if (claims.length || pauseGranit) {
+        const tasks = run.batch.tasks.map((task): BatchTask => {
+          if (pauseGranit && task.supplier === "granit" && task.state === "pending") {
+            return { ...task, state: task.retryRevision ? "failed" : "suspended", finishedAt: now };
+          }
+          return claims.find(c => c.id === task.id) ?? task;
+        });
         await this.commit({ ...run, retryFinishedAt: undefined, batch: { ...run.batch, tasks } });
         if (this.stopping === run.batch.batchId) return;
         for (const claim of claims) this.launch(run, claim);
@@ -407,7 +420,8 @@ export class BatchScheduler {
   private launch(run: StoredRun, task: BatchTask) {
     const controller = new AbortController();
     this.controllers.set(task.id, controller);
-    const lookup = async () => this.options.lookup(task, run.execution?.windowId ?? run.owner.windowId, controller.signal);
+    const lookup = async () => this.options.lookup(task, run.execution?.windowId ?? run.owner.windowId,
+      controller.signal, run.execution?.progressTabId ?? run.owner.tabId);
     // Allow normal collector cleanup first. A hung browser API must not hold
     // the whole scheduler forever after an abort.
     let timeout: ReturnType<typeof setTimeout> | undefined;
@@ -442,6 +456,11 @@ export class BatchScheduler {
         if (finished.state === "intervention" && t.supplier === task.supplier &&
             (t.state === "pending" || (t.state === "suspended" && !canLogin))) {
           return { ...t, state: canLogin ? "suspended" : "intervention", finishedAt };
+        }
+        // Granit can intentionally keep a result tab open for price inspection.
+        // Preserve that result and leave the remaining codes for explicit resume.
+        if (unverified && task.supplier === "granit" && t.supplier === "granit" && t.state === "pending") {
+          return { ...t, state: "suspended", finishedAt };
         }
         return t;
       });

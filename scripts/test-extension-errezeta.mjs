@@ -3,6 +3,7 @@ import { cp, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { chromium } from "playwright";
+import { observeSupplierTabs } from "./fixture-supplier-tabs.mjs";
 import { CHROME_EXTENSION_ID } from "../lib/extension/config.ts";
 import { validateErrezetaLookupReply } from "../lib/extension/errezeta-protocol.ts";
 import { errezetaSearchResponse } from "../lib/extension/errezeta-result.ts";
@@ -118,6 +119,7 @@ async function browserFixture(extensionPath, testCases) {
   });
   let scenario;
   let partNumber;
+  const tabs = observeSupplierTabs(context, supplier);
   const visits = [];
   try {
     // Every allowed request is fulfilled by a fixture. Public DNS is disabled in this profile.
@@ -130,7 +132,7 @@ async function browserFixture(extensionPath, testCases) {
         return route.fulfill({ contentType: "image/svg+xml", body: '<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"/>' });
       }
       if (!request.isNavigationRequest()) return route.abort();
-      visits.push({ url: url.href, page: request.frame().page() });
+      visits.push(url.href);
       if (url.pathname === "/") {
         if (scenario === "public-price") return html(route, publicPage);
         if (scenario === "unverified-access") return html(route, `<div hidden>${account}</div><main>${retail}</main>`);
@@ -156,6 +158,7 @@ async function browserFixture(extensionPath, testCases) {
     for (const [mode, expectedStatus, expectedVisits, expectedResult = expectedStatus] of testCases) {
       scenario = mode;
       partNumber = mode === "empty" ? emptyReference : reference;
+      tabs.reset();
       const before = new Map(context.pages().map(page => [page, page.url()]));
       const visitStart = visits.length;
       await appTab.goto(`${app}/fixture`);
@@ -170,16 +173,11 @@ async function browserFixture(extensionPath, testCases) {
       const { reply, requestId } = await (await appTab.waitForFunction(() => window.reply && {
         reply: window.reply, requestId: window.requestId,
       }, undefined, { timeout: 35_000 })).jsonValue();
-      const observed = visits.slice(visitStart);
-      const urls = observed.map(visit => visit.url);
+      const urls = visits.slice(visitStart);
       const result = validateErrezetaLookupReply(reply, requestId);
       assert.equal(result?.status, expectedStatus, JSON.stringify({ reply, urls }));
       assert.deepEqual(urls, expectedVisits);
-      const [first] = observed;
-      if (first) {
-        assert.ok(!before.has(first.page), "the worker opened its own supplier tab");
-        assert.ok(observed.every(visit => visit.page === first.page), "all supplier navigations used one tab");
-      }
+      tabs.verify(urls.length);
       for (const [existing, originalUrl] of before) {
         assert.equal(existing.isClosed(), false, "pre-existing tabs stay open");
         if (existing !== appTab) assert.equal(existing.url(), originalUrl);

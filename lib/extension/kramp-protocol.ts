@@ -68,7 +68,7 @@ const LABEL_LENGTHS = {
   unitLabel: 80,
   packQuantityLabel: 80,
   availabilityText: 240,
-} satisfies Record<Exclude<keyof KrampChromeProduct, "url" | "imageUrl" | "grossPriceLabel" | "customerPriceLabel">, number>;
+} satisfies Record<Exclude<keyof KrampChromeProduct, "url" | "imageUrl" | "grossPriceLabel" | "customerPriceLabel" | "promotion">, number>;
 
 function isLabel(value: unknown, maxLength: number): value is string {
   return typeof value === "string" && value.length > 0 && value.length <= maxLength &&
@@ -81,6 +81,7 @@ export function isKrampChromeProduct(value: unknown): value is KrampChromeProduc
       !isLabel(value.description, LABEL_LENGTHS.description)) return false;
   return Object.entries(value).every(([key, item]) => {
     if (key === "url") return true;
+    if (key === "promotion") return item === true && Object.hasOwn(value, "customerPriceLabel");
     if (key === "imageUrl") return typeof item === "string" && krampImageUrl(item) === item;
     if (key === "grossPriceLabel" || key === "customerPriceLabel") {
       const field = key === "grossPriceLabel" ? "lordo" : "netto";

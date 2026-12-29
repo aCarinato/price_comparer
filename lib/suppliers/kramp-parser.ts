@@ -17,6 +17,7 @@ export interface KrampProductSnapshot {
   packQuantityLabel?: string;
   grossPriceLabel?: string;
   customerPriceLabel?: string;
+  promotion?: true;
   availabilityText?: string;
   imageUrl?: string;
   retrievedAt: string;
@@ -43,6 +44,32 @@ function parseKrampMoney(value: unknown, label: "lordo" | "netto") {
   const amount = displayed.replace(/€|EUR/iu, "").replace(/\./g, "");
   const money = parseItalianMoney(amount);
   return money && { ...money, displayed };
+}
+
+/** Rendered text from one Netto control. A struck amount is never a candidate. */
+export interface KrampNetField {
+  text: string;
+  struck?: string;
+}
+
+export function krampNetPrice(field?: KrampNetField): Pick<KrampProductSnapshot, "customerPriceLabel" | "promotion"> | undefined {
+  if (!field || field.text.length > 180) return;
+  let text = field.text.replace(/\s+/gu, " ").trim();
+  let previous: number | undefined;
+  if (field.struck !== undefined) {
+    previous = parseKrampMoney(field.struck, "netto")?.minorUnits;
+    if (previous === undefined || !text.includes(field.struck)) return;
+    text = text.replace(field.struck, " ").trim();
+  }
+  // Only strip the storefront's known promotional captions. Keep quantity
+  // tiers, extra amounts and gross labels in the text so validation rejects them.
+  const price = text.replace(/^Promo\s*/iu, "").replace(/\s*Risparmia\s*[1-9]\d?(?:,\d+)?\s*%$/iu, "").trim();
+  const current = parseKrampMoney(price, "netto");
+  if (current?.minorUnits === undefined || (previous !== undefined && current.minorUnits >= previous)) return;
+  return {
+    customerPriceLabel: current.displayed,
+    ...(previous !== undefined || text !== price ? { promotion: true } : {}),
+  };
 }
 
 export function parseKrampAttributes(rowTexts: string[]) {
@@ -114,6 +141,7 @@ export function parseKrampProduct(snapshot: KrampProductSnapshot): Offer | undef
     matchKind: determineMatch(snapshot, manufacturerReferences),
     listPrice,
     customerPrice,
+    ...(customerPrice && snapshot.promotion === true ? { promotion: true } : {}),
     vatTreatment: "unknown",
     vatLabel: "Non verificata",
     packQuantity,

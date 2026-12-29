@@ -20,7 +20,7 @@ Il secondo comando installa il Chromium gestito da Playwright. Non viene usato i
 
 ## Login Tecno Garden
 
-Metodo consigliato: avviare l'app e consultare **Gestione accessi**. L'app verifica la sessione in background e distingue chiaramente **Accesso attivo**, **Sessione scaduta** e **Stato da verificare**. Usare **Accedi di nuovo** soltanto quando la sessione è scaduta; **Verifica ora** non apre finestre. Quando serve il login si apre un Chromium dedicato: inserire le credenziali esclusivamente nel sito Tecno Garden. L'app rileva l'accesso, verifica una pagina prodotto, salva la sessione e chiude automaticamente il browser. Non è necessario usare il terminale né premere Invio.
+Scegli **Playwright** e seleziona **Tecno Garden**. Se la scheda mostra **Connesso**, puoi cercare subito. Al primo accesso premi **Accedi**. Se la sessione è scaduta, premi **Accedi di nuovo**. Inserisci le credenziali solo nel portale Tecno Garden nella finestra dedicata. L’app rileva l’accesso, verifica una pagina prodotto, salva la sessione e chiude il browser automaticamente.
 
 Il comando seguente rimane disponibile come procedura manuale di emergenza:
 
@@ -48,7 +48,7 @@ Il pilot Chrome usa il riquadro **Il Mio GRANIT** per verificare la sessione del
 
 L'ispezione pubblica del 29 ottobre 2026 ha confermato che Errezeta risponde normalmente a Playwright senza una verifica anti-bot. Le ricerche pubbliche hanno restituito due prodotti per `698369` e un prodotto per `35061504`; prezzi e condizioni cliente non sono visibili senza accesso.
 
-Metodo consigliato: usare **Gestione accessi** nell'app. **Verifica ora** controlla la sessione Errezeta senza aprire un browser visibile; **Accedi di nuovo** compare quando la sessione risulta scaduta. Le credenziali vengono inserite direttamente nel portale; verifica, salvataggio e chiusura del browser sono automatici.
+Scegli **Playwright** e seleziona **Errezeta Garden**. Se compare **Esito incerto**, premi **Ricontrolla** per verificare la sessione in background. Per accedere, usa **Accedi** o **Accedi di nuovo** e inserisci le credenziali nel portale. L’app verifica e salva la sessione, poi chiude la finestra.
 
 Come fallback da terminale:
 
@@ -62,7 +62,7 @@ L'adapter Errezeta supporta sia navigazione deterministica sia Terra/Astra. Estr
 
 ## Login Kramp
 
-Kramp è disponibile come terzo fornitore con adapter deterministico. Usare **Gestione accessi**: si apre un Chromium dedicato sulla pagina Kramp, le credenziali vengono inserite esclusivamente nel portale e il completamento del login viene rilevato automaticamente. Eventuali OTP o CAPTCHA devono essere completati manualmente e non vengono aggirati.
+Scegli **Playwright** e seleziona **Kramp**. Se la scheda mostra **Non connesso**, premi **Accedi** o **Accedi di nuovo**. Inserisci le credenziali esclusivamente nel portale Kramp e completa eventuali OTP o CAPTCHA. L’app rileva l’accesso automaticamente.
 
 Il comando diagnostico seguente rimane disponibile:
 
@@ -74,7 +74,7 @@ La sessione viene salvata in `.auth/kramp.json`. L'adapter limita l'estrazione a
 
 La gestione accessi via UI è disponibile soltanto da `localhost`/`127.0.0.1`, accetta richieste della stessa origine e consente una sola finestra di login alla volta. Una procedura bloccata può essere chiusa con **Annulla**. Una ricerca, una verifica e un login non possono essere eseguiti contemporaneamente. La procedura scade dopo dieci minuti e non tenta di superare CAPTCHA, OTP o blocchi: questi passaggi restano manuali nel sito del fornitore.
 
-Lo stato **Accesso attivo** è considerato recente per dieci minuti. Dopo tale intervallo la UI torna a **Stato da verificare** invece di promettere che la sessione sia ancora valida. Ogni ricerca riuscita rinnova automaticamente lo stato; una risposta `login_required` lo cambia subito in **Sessione scaduta** e propone **Accedi di nuovo**.
+Le schede dei fornitori selezionati mostrano lo stato dell’accesso locale. **Ultima verifica** indica l’ora del controllo della sessione. **Ricerca** indica che l’ultimo esito proviene da una ricerca. Dopo dieci minuti senza nuove conferme, **Connesso** passa a **Esito incerto** e puoi premere **Ricontrolla**. Se il portale richiede un nuovo accesso, la scheda mostra **Non connesso**.
 
 ## Avvio e ricerca
 
@@ -82,7 +82,11 @@ Lo stato **Accesso attivo** è considerato recente per dieci minuti. Dopo tale i
 npm run dev
 ```
 
-Aprire [http://localhost:3000](http://localhost:3000), scegliere uno o più fornitori e inserire uno o più codici, uno per riga. La ricerca multipla con Playwright accetta fino a 10 codici distinti, usa soltanto gli adapter deterministici, elabora i codici in sequenza e interroga i fornitori selezionati in parallelo per ciascun codice. La UI mostra avanzamento, permette l'annullamento e conserva i risultati già completati in schede: una scheda per codice e un solo gruppo di offerte visibile alla volta. Le schede supportano mouse, tastiera e scorrimento orizzontale sugli schermi stretti. Il job è solo in memoria: un riavvio dell'app lo perde.
+Apri [http://localhost:3000](http://localhost:3000), scegli uno o più fornitori e inserisci un codice per riga. Playwright accetta fino a 10 codici distinti. Cerca un codice alla volta e interroga in parallelo i fornitori selezionati. Con cinque codici e tre fornitori, il riepilogo conta 15 ricerche e si aggiorna al termine di ogni codice.
+
+Playwright e Chrome Extension mostrano le offerte nello stesso formato. Per un solo codice, usa i filtri per fornitore. Per più codici, apri una o più righe per confrontare le offerte già disponibili. Apri un’offerta per vedere prezzi, IVA, confezione e link al prodotto. **Dettagli tecnici** mostra tempi ed esiti della ricerca.
+
+**Annulla batch** conserva i codici già completati. **Cancella risultati Playwright** rimuove i risultati dalla pagina. Il server conserva il batch solo in memoria fino al riavvio o al batch successivo. [Prova Playwright con cinque codici](docs/chrome-extension-progress.md#playwright-desktop-batch-2026-12-29)
 
 Ogni offerta mostra anche l'immagine prodotto quando il fornitore la espone; in caso contrario viene usato un segnaposto. L'immagine è informativa e non partecipa al matching o alla classificazione. Gli script `dev` e `start` forzano il bind a `127.0.0.1`; non avviare manualmente il server con `-H 0.0.0.0`.
 
@@ -92,27 +96,43 @@ Scegliere il metodo e i fornitori, inserire il codice e premere **Cerca offerte*
 
 | Metodo | Fornitori | Codici | Sessione |
 |---|---|---|---|
-| Playwright | Tecno Garden, Errezeta Garden, Kramp | Da 1 a 10 | Gestione accessi |
-| Chrome Extension | Tecno Garden, Errezeta Garden, Kramp, Granit | Da 1 a 10, solo 1 con Granit | Profilo Chrome, accesso verificato durante la ricerca |
-| Agente AI | Tecno Garden, Errezeta Garden | 1 | Gestione accessi, con modello Terra o Astra |
+| Playwright | Tecno Garden, Errezeta Garden, Kramp | Da 1 a 10 | Accesso locale dalla scheda del fornitore |
+| Chrome Extension | Tecno Garden, Errezeta Garden, Kramp, Granit | Da 1 a 10. Con Granit, da 2 in su solo in **Finestra separata** | Profilo Chrome, verifica alla selezione e durante la ricerca |
+| Agente AI | Tecno Garden, Errezeta Garden | 1 | Stesso accesso locale di Playwright, con modello Terra o Astra |
 
 ### Estensione Chrome locale
 
-L’estensione è facoltativa. Per un codice il pilot 0.8.1 confronta i fornitori selezionati in sequenza. Con **Chrome Extension**, usare **Abilita** per ciascun sito che richiede il permesso. Si può deselezionare un sito per escluderlo dal confronto. **Sito abilitato** indica solo il permesso concesso. Accedere separatamente ai portali nel profilo Chrome dell’estensione. **Granit richiede una scheda in primo piano**. Lasciare in background le schede degli altri fornitori.
+Il pilot **0.8.6** confronta i fornitori in parallelo anche per un solo codice. Scegli **Chrome Extension** e usa **Abilita** per concedere il permesso ai singoli siti. **Sito abilitato** indica solo il permesso Chrome. Le sessioni di Playwright restano separate.
 
-Per una ricerca multipla con Chrome, deselezionare Granit, inserire da 2 a 10 codici distinti e premere **Cerca N codici**. Ogni fornitore procede in autonomia, una ricerca per volta. Aprire la riga di un codice per consultare le offerte già disponibili. **Annulla batch** ferma le ricerche in corso e in attesa, conservando i risultati già ricevuti. Se una scheda di lavoro passa in primo piano, il fornitore si ferma. Verificare l'accesso e avviare una nuova ricerca per i soli codici mancanti.
+Quando scegli Chrome Extension o selezioni un fornitore abilitato, l’estensione controlla l’accesso in una scheda temporanea. La verifica apre la pagina iniziale del portale senza inviare codici prodotto. Dopo **Abilita**, premi **Verifica**. Durante il controllo compare **Verifica in corso…**.
 
-Con almeno due codici, **Finestra di ricerca · test** permette di scegliere tra **Finestra attuale** (predefinita) e **Finestra separata**. La seconda apre una finestra normale nello stesso profilo con una scheda di avanzamento selezionata. Puoi continuare a lavorare nella finestra principale. Usa **Torna a Ricambi Chiari** per ritrovare l’app. Chiudendo la finestra separata o la scheda di avanzamento interrompi il batch. Se selezioni o sposti una scheda fornitore si ferma solo quel fornitore. I risultati già acquisiti rimangono disponibili. [Prove manuali della fase 7B](docs/chrome-extension-progress.md#phase-7b--dedicated-chrome-execution-window-2026-12-29)
+La scheda di ogni fornitore mostra l’ultimo esito, l’ora e la sua origine (**Ultima verifica** o **Ricerca**). Dopo due minuti l’esito rimane visibile. Se selezioni di nuovo il fornitore dopo questo intervallo, Chrome ripete il controllo. Ogni ricerca controlla comunque l’accesso.
 
-**Recupero del batch Chrome (0.8.1).** Lascia aperta la scheda originale dell’app. Puoi ricaricarla allo stesso indirizzo o usare **Riconnetti ricerca** dopo una disconnessione. Se chiudi o sposti la scheda in un’altra finestra, il batch viene fermato e cancellato. Una seconda scheda non può recuperarlo. Se ricarichi la pagina di avanzamento nella finestra separata, interrompi la ricerca. Puoi ancora consultare le offerte nella scheda originale.
+- **Connesso** indica che il portale ha confermato l’accesso all’ora mostrata. Puoi procedere direttamente con la ricerca. Per Tecno Garden, il pilot riconosce anche il comando **LOGOUT** visibile nell’intestazione e attende il caricamento dei controlli dell’account.
+- **Non connesso** indica che il portale ha richiesto il login. Premi **Accedi**, usa lo stesso account nello stesso profilo Chrome e poi premi **Ricontrolla**. Per aggiornare un risultato precedente usa **Riprova ricerca**.
+- **Esito incerto** indica che il portale non ha dato una risposta chiara. Ad esempio, il catalogo pubblico di Tecno Garden da solo non conferma l’accesso. Puoi usare **Apri sito** e poi **Ricontrolla**. Se appare **Accesso bloccato**, fermati e controlla il portale. Deseleziona il fornitore per proseguire con gli altri.
+
+Scegli **Finestra attuale** (predefinita) oppure **Finestra separata** anche con un codice. Premi **Cerca offerte**. Per un codice con più fornitori, scegli il nome di un fornitore per filtrare le offerte o **Tutti** per confrontarle. Apri una riga per vedere immagine, riferimenti, prezzi, IVA, confezione e link al portale. **Dettagli tecnici** mostra tempi e diagnostica delle ricerche con offerte.
+
+Per più codici, inserisci da 2 a 10 codici distinti e premi **Cerca N codici**. Se hai selezionato Granit, scegli prima **Finestra separata**. Ogni fornitore procede in autonomia, una ricerca per volta. Con cinque codici e quattro fornitori vedrai 20 ricerche. Apri un codice per consultare le offerte già disponibili. **Annulla ricerca** o **Annulla batch** ferma le ricerche in corso e in attesa, conservando i risultati già ricevuti.
+
+La finestra separata usa lo stesso profilo. Lascia che l’estensione gestisca le schede nella finestra separata. Se selezioni o sposti una scheda in background, si ferma il relativo fornitore.
+
+**Batch Granit sperimentale.** Mantieni visibile la finestra separata senza ridurla a icona. Chrome seleziona una nuova scheda Granit per ciascun codice e torna alla scheda di avanzamento tra una ricerca e l’altra. Durante la prova la finestra separata è tornata in primo piano a ogni nuova ricerca, interrompendo il lavoro nella finestra principale. Gli altri fornitori lavorano in background.
+
+Il pilot **0.8.6** attende fino a 12 secondi dalla comparsa dei risultati Granit se mancano prezzi netti attesi o disponibilità. Le offerte **da richiedere** o **non più fornibile** possono essere senza prezzo. Il riepilogo indica quante ricerche completate hanno restituito risultati parziali. Apri il codice per vedere quante offerte Granit sono rimaste senza prezzo netto.
+
+Se mancano tutti i prezzi attesi, la scheda Granit resta aperta. L’estensione sospende le ricerche Granit rimanenti se non può confermare la chiusura della scheda precedente o se la finestra è ridotta a icona o la scheda di avanzamento non è attiva. Controlla i prezzi nelle eventuali schede Granit rimaste aperte e chiudile. Usa **Riprendi ricerca** per avviare solo le ricerche sospese. Per aggiornare un risultato parziale già acquisito, salva i dati che ti servono e avvia una nuova ricerca. [Esiti delle prove e procedura di verifica](docs/chrome-extension-progress.md#granit-batch-pilot-084)
+
+**Recupero delle ricerche Chrome.** Lascia aperta la scheda originale dell’app. Puoi ricaricarla allo stesso indirizzo o usare **Riconnetti ricerca** dopo una disconnessione. Se chiudi o sposti la scheda in un’altra finestra, la ricerca viene fermata e cancellata. Una seconda scheda non può recuperarla. Se chiudi la finestra separata oppure chiudi o ricarichi la pagina di avanzamento, interrompi la ricerca. Puoi ancora consultare le offerte nella scheda originale.
 
 Dopo un’interruzione, controlla i codici indicati per ciascun fornitore e chiudi manualmente eventuali schede di lavoro rimaste aperte. Se compare **Riprendi ricerca**, verifica gli stessi account, seleziona la conferma e premi il pulsante entro 30 minuti dall’avvio. Ripartono solo le ricerche sospese mai avviate. Verifica separatamente le operazioni interrotte. **Annulla batch** rende definitiva la cancellazione delle ricerche ancora da fare.
 
-Se un codice mostra **Accesso richiesto**, accedi al portale con lo stesso account e attendi che le ricerche in corso finiscano. Apri la riga del codice, verifica il fornitore, seleziona la conferma e premi **Riprova ricerca** entro 30 minuti dall’avvio del batch. Il risultato del singolo fornitore viene aggiornato nella stessa riga. Puoi farlo prima o dopo **Riprendi ricerca**. In modalità **Finestra separata** si apre una nuova finestra di lavoro. Se il fornitore aveva già restituito offerte prima di richiedere l’accesso, effettua una nuova ricerca separata per i codici mancanti.
+Se un codice mostra **Accesso richiesto**, accedi al portale con lo stesso account e attendi che le ricerche in corso finiscano. Se hai cercato più codici, apri la riga del codice. Verifica il fornitore, seleziona la conferma e premi **Riprova ricerca** entro 30 minuti dall’avvio del batch. Il risultato del singolo fornitore viene aggiornato nella stessa riga. Puoi farlo prima o dopo **Riprendi ricerca**. In modalità **Finestra separata** si apre una nuova finestra di lavoro. Se il fornitore aveva già restituito offerte prima di richiedere l’accesso, effettua una nuova ricerca separata per i codici mancanti.
 
 Per Tecno Garden, l’estensione attende 1,5 secondi per verificare se i controlli di accesso restano visibili. **Esito tecnico** distingue il modulo di accesso, il comando «Accedi» e una richiesta di autenticazione HTTP 401. Questi segnali da soli non confermano che la sessione sia scaduta.
 
-L’estensione usa `storage` e `alarms` per conservare un solo batch nella sessione Chrome, fino a due ore dall’avvio. Un nuovo batch sostituisce il precedente. Usa **Cancella risultati Chrome** prima di cambiare account. L’estensione verifica l’accesso, ma non può verificare l’identità dell’account. Riavviando Chrome o ricaricando l’estensione si perde il batch. Il limite predefinito resta di 10 codici. [Recupero, prove manuali e configurazione del pilot a 40 codici](docs/chrome-extension-progress.md#phase-8--reliability-and-recovery-2026-12-29)
+L’estensione usa `storage` e `alarms` per conservare l’ultima ricerca nella sessione Chrome fino a due ore dall’avvio. Ogni nuova ricerca Chrome, anche di un solo codice, sostituisce la precedente. Usa **Cancella risultati Chrome** prima di cambiare account. L’estensione verifica l’accesso, ma non può verificare l’identità dell’account. Riavviando Chrome o ricaricando l’estensione si perde il batch. Il limite predefinito resta di 10 codici. [Recupero, prove manuali e configurazione del pilot a 40 codici](docs/chrome-extension-progress.md#phase-8--reliability-and-recovery-2026-12-29)
 
 L'app Next.js e l'estensione hanno installazioni e build separate. Da una nuova copia del repository:
 
@@ -137,7 +157,7 @@ Installazione manuale in Chrome:
 2. Attivare **Modalità sviluppatore**.
 3. Fare clic su **Carica estensione non pacchettizzata** e scegliere la cartella `chrome-mv3-pilot` indicata sopra, non la cartella `extension/` e non `.output/chrome-mv3`.
 4. Verificare che Chrome mostri l'ID `iecaedgjnjaihdmjignbdnkkbkemnmkd`.
-5. In un terminale separato eseguire `npm run dev`, quindi aprire `http://127.0.0.1:3000` oppure `http://localhost:3000`. L'indicatore deve mostrare **Estensione connessa**, **Versione 0.8.1** e **Protocollo 1**.
+5. In un terminale separato eseguire `npm run dev`, quindi aprire `http://127.0.0.1:3000` oppure `http://localhost:3000`. L'indicatore deve mostrare **Estensione connessa**, **Versione 0.8.6** e **Protocollo 1**.
 
 L'ID è stabile grazie alla chiave pubblica di sviluppo in `lib/extension/config.json`. La build locale consente messaggi esterni soltanto da `http://localhost:3000` e `http://127.0.0.1:3000`, con porta verificata anche dal service worker. La build `npm run extension:build:production` esclude la connessione locale e i permessi fornitore.
 
@@ -148,11 +168,11 @@ Per confrontare il codice `698369`:
 1. Accedere manualmente a [Tecno Garden](https://www.tecnogarden.com/) nello stesso profilo Chrome in cui è caricata l'estensione. Tornare all'app e inserire solo `698369`.
 2. Selezionare **Chrome Extension** e solo **Tecno Garden**, premere **Abilita Tecno Garden** se necessario, poi **Cerca offerte**. L'estensione usa una scheda in background per la ricerca e i dettagli. Lasciarla in background fino al risultato.
 3. Annotare le offerte, i codici e i riferimenti, il prezzo cliente, l'IVA, la confezione o base prezzo, la disponibilità e il tempo. Usare **Apri prodotto** per controllare i campi dichiarati nel portale.
-4. Verificare che **Gestione accessi** abbia una sessione Playwright per Tecno Garden con lo stesso account. Selezionare solo **Tecno Garden** e **Playwright**, lasciare `698369` e premere **Cerca offerte**. Confrontare i campi per codice articolo, tenendo conto dell'orario di ciascuna ricerca.
+4. Selezionare **Playwright** e solo **Tecno Garden**. Verificare che la scheda mostri **Connesso** e che si stia usando lo stesso account. Lasciare `698369` e premere **Cerca offerte**. Confrontare i campi per codice articolo, tenendo conto dell'orario di ciascuna ricerca.
 
 Il permesso opzionale `scripting` consente di leggere i dati visibili e usare i controlli di ricerca nella scheda dedicata. L'estensione usa `webRequest` per confermare la richiesta del filtro e l'eventuale blocco di accesso sulla stessa scheda. Entrambi sono richiesti insieme all'accesso al solo dominio Tecno Garden. Per provare il rifiuto, annullare la richiesta quando Chrome la mostra. I permessi sul sito si gestiscono da **Dettagli** dell'estensione in `chrome://extensions/`.
 
-Per la verifica Granit usare un solo codice, per esempio `698369`:
+Per verificare la ricerca singola Granit, usare ad esempio `698369`.
 
 1. Nel profilo Chrome con l'estensione, verificare che la pagina Granit mostri **Il Mio GRANIT** dopo l'accesso. [Granit Parts](https://www.granit-parts.it/)
 2. Per raccogliere la diagnostica, aprire **service worker** nella scheda di Ricambi Chiari in `chrome://extensions/` e tenere aperta **Console**.
@@ -168,19 +188,22 @@ Il manifest del pilot continua a dichiarare `webRequest` soltanto per Tecno Gard
 
 #### Confronto manuale Errezeta Garden per `35061504`
 
-1. Con il pilot `0.8.1`, accedere dal portale nel profilo Chrome dell'estensione. Cercare `35061504` sul sito e aprire i dettagli di ciascuna offerta. [Errezeta Garden](https://errezetagarden.com/)
+1. Con il pilot `0.8.6`, accedere dal portale nel profilo Chrome dell'estensione. Cercare `35061504` sul sito e aprire i dettagli di ciascuna offerta. [Errezeta Garden](https://errezetagarden.com/)
 2. Tornare all'app, lasciare solo `35061504` nel campo e selezionare **Chrome Extension** e solo **Errezeta Garden**. Premere **Abilita Errezeta Garden** se necessario e poi **Cerca offerte**. Lasciare la scheda di lavoro in background e verificare **Metodo: Chrome Extension** nel risultato.
-3. Eseguire la stessa ricerca con **Cerca offerte**, selezionando solo **Errezeta Garden** e **Playwright**. In **Gestione accessi**, verificare prima che la sessione Playwright sia valida e appartenga allo stesso account usato nel portale.
+3. Eseguire la stessa ricerca con **Cerca offerte**, selezionando solo **Errezeta Garden** e **Playwright**. Verificare prima che la scheda mostri **Connesso** e che la sessione appartenga allo stesso account usato nel portale.
 4. Affiancare sito, Chrome e Playwright per codice articolo. Confrontare tutte le offerte e varianti, riferimenti, prezzo di listino, prezzo cliente, IVA, disponibilità e confezione. Annotare l'ora e gli eventuali scostamenti. Una quantità di confezione senza base prezzo dichiarata resta **base prezzo non verificata**.
 
 Il riferimento storico del 29 ottobre 2026 è una sola offerta Playwright per `35061504`. La corrispondenza e gli importi della prova attuale dipendono da ciò che il portale mostra per l'account. Durante una prova con sessione scaduta, l'app deve mostrare **Accesso richiesto** e il link **Apri Errezeta Garden**. Per controllare **Nessun risultato** usare una ricerca che il portale conferma vuota dopo l'accesso.
 
 #### Confronto manuale Kramp per `698369` e `35061504`
 
-1. Con il pilot `0.8.1`, accedere a Kramp dal portale nello stesso profilo Chrome dell'estensione. [Kramp Italia](https://www.kramp.com/shop-it/it)
+1. Con il pilot `0.8.6`, accedere a Kramp dal portale nello stesso profilo Chrome dell'estensione. [Kramp Italia](https://www.kramp.com/shop-it/it)
 2. Nell'app inserire `698369` e selezionare **Chrome Extension** e solo **Kramp**. Premere **Abilita Kramp** se necessario e poi **Cerca offerte**. Lasciare la scheda di lavoro in background. Verificare che **Metodo: Chrome Extension** compaia nel risultato.
 3. Eseguire `35061504` con lo stesso pulsante, poi ripetere `698369`. Controllare che il titolo e le schede corrispondano al codice della ricerca corrente. Per `35061504` confrontare il codice articolo e i riferimenti con tutti i suffissi. Le corrispondenze con riferimenti differenti devono restare **Corrispondenza da verificare**.
 4. Affiancare il portale e **Cerca offerte** con solo **Kramp**, **Playwright** e una sessione Playwright dello stesso account. Per ciascun codice articolo verificare **Lordo**, **Netto**, disponibilità, **Unità** e **Quantità per confezione**. Annotare l'ora e gli eventuali scostamenti. L'IVA e la base prezzo restano da verificare.
+5. Se Kramp mostra **Promo**, aprire **Netto** sul portale. Confrontare il prezzo in vigore con quello accanto a **Promo** nell’app, sia nella riga chiusa sia nei dettagli. Il prezzo barrato non deve comparire come prezzo netto. Se la promozione è finita, ripetere il controllo con un articolo in offerta.
+
+Chrome e Playwright aprono **Netto** nei risultati Kramp. Se manca un prezzo univoco, lo cercano anche nella scheda dello stesso articolo. Quando il prezzo resta ambiguo, l’app mostra **Non disponibile** e conserva gli altri dati dell’offerta.
 
 Per una verifica ancora incompleta usare **Apri Kramp** nel risultato. In caso di **Accesso bloccato**, terminare la prova dell'estensione e usare il portale manualmente. Il confronto storico Playwright del 30 ottobre riporta tre offerte per `698369` e due per `35061504`. [Checklist e risultati della Fase 5](docs/chrome-extension-progress.md)
 
@@ -217,7 +240,7 @@ npm run extension:build
 npm run test:search:offline
 ```
 
-La prova `npm run test:search:offline` richiede entrambe le build e Chromium. Usa la pagina statica compilata, API intercettate e pagine fornitore sintetiche. Per eseguire solo le prove della finestra separata usa `npm run test:search:offline -- --windows-only`. [Confronto manuale e limiti della Fase 6](docs/chrome-extension-progress.md#phase-6--unified-execution-interface-2026-12-28)
+La prova `npm run test:search:offline` richiede entrambe le build e Chromium. Usa la pagina statica compilata, API intercettate e pagine fornitore sintetiche. Per verificare solo l’interfaccia locale, esegui `npm run build` e poi `npm run test:search:offline -- --playwright-only`. Usa `npm run test:search:offline -- --granit-batch-only` per i batch Granit e `npm run test:search:offline -- --windows-only` per le prove della finestra separata con gli altri tre fornitori. [Confronto manuale e limiti della Fase 6](docs/chrome-extension-progress.md#phase-6--unified-execution-interface-2026-12-28)
 
 I test coprono normalizzazione dei prezzi italiani, preservazione dei codici, natura del prodotto, tipo di corrispondenza, incertezza della base prezzo delle confezioni e classificazione prudente degli esiti di ricerca. Non simulano il sito remoto.
 
@@ -233,8 +256,9 @@ Ogni risultato API include inoltre una diagnostica strutturata e sicura composta
 
 ## Risoluzione problemi
 
+- **“Another next dev server is already running”**. Se l’app risponde, usa l’indirizzo indicato. Per riavviarla, premi `Ctrl+C` nel terminale che ha avviato `npm run dev` e attendi che ricompaia il prompt prima di rilanciare il comando. Anche con la porta 3000 libera, il processo precedente può ancora tenere il blocco su `.next/dev/lock` durante la chiusura.
 - **“Chromium non è installato”**: eseguire `npm run playwright:install`.
-- **“Accesso richiesto”**: usare **Rinnova accesso** in Gestione accessi; i comandi `npm run login:*` restano disponibili come fallback.
+- Se compare **Accesso richiesto** con Playwright, seleziona il fornitore e usa **Accedi** o **Accedi di nuovo**. Per Chrome, accedi nel profilo Chrome e premi **Ricontrolla**.
 - **Timeout**: verificare la connessione e riprovare manualmente; non ci sono retry automatici.
 - **Blocco di accesso/CAPTCHA**: aprire il sito manualmente. Il prototipo si ferma e non aggira la protezione.
 - **Errore di estrazione**: la struttura del sito potrebbe essere cambiata. I campi non verificabili non vengono inventati e un prezzo mancante non viene mostrato come zero.
@@ -245,7 +269,7 @@ Ogni risultato API include inoltre una diagnostica strutturata e sicura composta
 
 ## Limiti intenzionali
 
-- Uso locale per una persona. Fino a 10 codici con Playwright o Chrome Extension. Granit è disponibile solo con Chrome Extension per un singolo codice.
+- Uso locale per una persona. Fino a 10 codici con Playwright o Chrome Extension. Granit richiede Chrome Extension e, per più codici, **Finestra separata**.
 - Nessun database, coda, worker separato, cloud, ordine o modifica del carrello.
 - Nessuna persistenza dei risultati.
 - Le immagini restano sui domini autorizzati dei fornitori e sono caricate direttamente dal browser, senza copiarle nel progetto; possono quindi non essere disponibili se il fornitore le rimuove o ne blocca il caricamento.
