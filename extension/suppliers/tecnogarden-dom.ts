@@ -11,11 +11,17 @@ export interface TecnoGardenDomOptions {
   candidateLimit: number;
 }
 
-export type TecnoGardenDomAction = { type: "read" | "session" } | { type: "submit"; query: string } | { type: "reveal" };
+export type TecnoGardenDomAction =
+  | { type: "read" | "session" | "reveal" }
+  | { type: "dismiss_welcome" }
+  | { type: "submit"; query: string };
 
 export type TecnoGardenPage = {
   kind: "page";
+  loaded: boolean;
+  catalogueNavigationAt?: number;
   searchReady: boolean;
+  welcomeVisible: boolean;
   displayedQuery: string;
   productLinks: string[];
   noMatches: boolean;
@@ -52,11 +58,14 @@ export function tecnoGardenDom(
     firstVisible(document, 'iframe[src*="challenges.cloudflare.com"], iframe[title*="captcha" i], .g-recaptcha')
   ) return { kind: "restricted" };
 
+  const navigation = performance.getEntriesByType("navigation")[0] as PerformanceNavigationTiming | undefined;
+  const status = navigation?.responseStatus;
+  if (status === 403 || status === 429) return { kind: "restricted" };
+  if (status === 401) return { kind: "login_required", signal: "login_form" };
   if (action.type === "session") {
-    const status = (performance.getEntriesByType("navigation")[0] as PerformanceNavigationTiming | undefined)?.responseStatus;
-    if (status === 403 || status === 429 || /just a moment|checking your browser|verifica di sicurezza/i.test(document.title) ||
+    if (/just a moment|checking your browser|verifica di sicurezza/i.test(document.title) ||
         firstVisible(document, ".cf-turnstile, #challenge-stage, form#challenge-form")) return { kind: "restricted" };
-    if (status === 401 || firstVisible(document, 'input[type="password"]')) {
+    if (firstVisible(document, 'input[type="password"]')) {
       return { kind: "login_required", signal: "login_form" };
     }
   }
@@ -101,13 +110,19 @@ export function tecnoGardenDom(
     return { kind: "access_unverified" };
   }
 
-  const dismissWelcome = () => {
+  // On a cold load the form can be visible before the portal attaches its filter handler.
+  if (options.pathname === "/" && document.readyState !== "complete") return { kind: "loading" };
+
+  const welcomeClose = () => {
     const close = firstVisible<HTMLElement>(
       document,
       '.modal.show .close, .popup .close, .modal.show [aria-label^="chiudi" i], .popup [aria-label^="chiudi" i], [role="dialog"] [aria-label="Close" i]',
     );
-    if (close && !(close instanceof HTMLButtonElement && close.form && close.type === "submit")) close.click();
+    if ((close instanceof HTMLButtonElement || close instanceof HTMLInputElement) && close.form &&
+        (close.type === "submit" || close.type === "image")) return;
+    return close;
   };
+  const welcome = options.pathname === "/" ? welcomeClose() : undefined;
 
   const input = firstVisible<HTMLInputElement>(document, options.searchSelector);
   const form = input?.form;
@@ -116,7 +131,7 @@ export function tecnoGardenDom(
   );
   const searchReady = Boolean(input && !input.disabled && !input.readOnly && submit && !submit.disabled);
 
-  if (action.type === "submit") {
+  if (action.type === "submit" || action.type === "dismiss_welcome") {
     if (!searchReady || !input || !form || !submit || options.pathname !== "/" || submit.form !== form) {
       return { kind: "control_missing" };
     }
@@ -127,23 +142,39 @@ export function tecnoGardenDom(
         !["/", options.cataloguePath, `${options.cataloguePath}/`, options.filterPath].includes(destination.pathname)) {
       return { kind: "control_missing" };
     }
-    dismissWelcome();
+    if (action.type === "dismiss_welcome") {
+      welcome?.click();
+      return { kind: "loading" };
+    }
+    if (welcome) return { kind: "control_missing" };
     input.value = action.query;
     input.dispatchEvent(new Event("input", { bubbles: true }));
     input.dispatchEvent(new Event("change", { bubbles: true }));
+    if (input.value !== action.query || !input.isConnected || !submit.isConnected ||
+        input.form !== form || submit.form !== form || submit.disabled) return { kind: "control_missing" };
     submit.click();
     return { kind: "submitted" };
   }
 
   const page: TecnoGardenPage = {
     kind: "page",
+    loaded: document.readyState === "complete",
     searchReady,
+    welcomeVisible: Boolean(welcome),
     displayedQuery: input?.value.slice(0, 65) ?? "",
     productLinks: [],
     noMatches: false,
     canReveal: false,
   };
   if (!options.pathname.startsWith(options.productPath)) {
+    // The browser may commit a fresh catalogue without delivering a matching
+    // webRequest event to the worker. Keep the URL and referrer in the page.
+    if ((options.pathname === options.cataloguePath || options.pathname === options.cataloguePath + "/") &&
+        page.loaded && !location.search && !location.hash && document.referrer === options.origin + "/" &&
+        navigation?.type === "navigate" && navigation.name === location.href &&
+        navigation.responseStatus === 200 && navigation.transferSize > 0) {
+      page.catalogueNavigationAt = performance.timeOrigin;
+    }
     const links = new Set<string>();
     for (const anchor of document.querySelectorAll<HTMLAnchorElement>(options.gridSelector)) {
       if (anchor.href.length <= 1024 && visible(anchor)) links.add(anchor.href);
@@ -175,7 +206,7 @@ export function tecnoGardenDom(
 
   if (action.type === "reveal") {
     if (!page.canReveal || !availabilityButton) return { kind: "control_missing" };
-    dismissWelcome();
+    welcomeClose()?.click();
     availabilityButton.click();
     return { kind: "revealed" };
   }

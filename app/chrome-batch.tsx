@@ -44,7 +44,7 @@ export function useChromeBatch(restoreForm: (batch: ChromeBatchView) => void, ob
         return;
       }
       const extension = await discoverChromeExtension();
-      if (extension.status !== "connected") throw new Error("Estensione non disponibile. Ricarica la pagina per ritrovare il batch.");
+      if (extension.status !== "connected") throw new Error("Controlla l’estensione, poi premi «Riconnetti ricerca».");
       const restored = await chromeBatch({ type: "GET_BATCH_STATUS", batchId: id }, extension.extensionVersion);
       if (stopped) return;
       setError(undefined);
@@ -58,12 +58,17 @@ export function useChromeBatch(restoreForm: (batch: ChromeBatchView) => void, ob
     void restore().catch(caught => {
       if (stopped) return;
       if (caught instanceof BatchUnavailableError) {
+        // A saved ID can outlive Chrome's session. Only an explicit reconnect
+        // needs feedback when the extension confirms the search is gone.
         remember();
         setBatch(undefined);
         setDisconnected(false);
-      } else setDisconnected(true);
-      setError(caught instanceof BatchUnavailableError || (!pilotMode && caught instanceof Error)
-        ? caught.message : "Impossibile recuperare la ricerca. Controlla l’estensione e riprova.");
+        setError(reconnect ? caught.message : undefined);
+        return;
+      }
+      setDisconnected(true);
+      setError(!pilotMode && caught instanceof Error
+        ? caught.message : "Controlla l’estensione, poi premi «Riconnetti ricerca».");
     }).finally(() => { if (!stopped) setRestoring(false); });
     return () => { stopped = true; };
   }, [restoreForm, reconnect, observe]);
@@ -96,7 +101,7 @@ export function useChromeBatch(restoreForm: (batch: ChromeBatchView) => void, ob
         }
         if (++misses >= 3) {
           setDisconnected(true);
-          setError("Connessione interrotta. Il batch potrebbe essere ancora attivo. Riconnetti la ricerca da questa scheda.");
+          setError("Connessione interrotta. La ricerca potrebbe essere ancora in corso. Premi «Riconnetti ricerca».");
           return;
         }
       }
@@ -140,8 +145,10 @@ export function useChromeBatch(restoreForm: (batch: ChromeBatchView) => void, ob
       if (caught instanceof BatchUnavailableError) {
         remember();
         setBatch(undefined);
+        setError(active || recovery ? caught.message : undefined);
+        return;
       }
-      setError(caught instanceof BatchUnavailableError || (!pilotMode && caught instanceof Error)
+      setError(!pilotMode && caught instanceof Error
         ? caught.message : "Operazione non riuscita. Controlla la connessione e i permessi prima di riprovare.");
     } finally {
       setChanging(false);
@@ -172,10 +179,11 @@ function LoginRetry({ supplier, query, changing, retry }: {
   );
 }
 
-export function ChromeBatchResults({ batch, version, changing, change, renderResult, restricted }: {
+export function ChromeBatchResults({ batch, version, changing, disconnected, change, renderResult, restricted }: {
   batch: ChromeBatchView;
   version: string;
   changing: boolean;
+  disconnected: boolean;
   change: (recovery?: Recovery) => void;
   renderResult: (result: DisplaySupplierLookupResult) => ReactNode;
   restricted: ResultSupplierId[];
@@ -184,20 +192,30 @@ export function ChromeBatchResults({ batch, version, changing, change, renderRes
   const counts = batchCounts(batch);
   const active = counts.pending + counts.running > 0;
   const [confirmed, setConfirmed] = useState(false);
-  const [expired, setExpired] = useState(false);
+  const deadline = batch.startedAt + RUN_LIMIT_MS;
+  const [expired, setExpired] = useState(() => Date.now() >= deadline);
   useEffect(() => {
-    const timer = setTimeout(() => setExpired(true), Math.max(0, batch.startedAt + RUN_LIMIT_MS - Date.now()));
+    const timer = setTimeout(() => setExpired(true), Math.max(0, deadline - Date.now()));
     return () => clearTimeout(timer);
-  }, [batch.startedAt]);
-  const resume = !expired && !active && counts.suspended > 0 && Boolean(batch.revision) &&
-    batch.interruption !== "storage_error" && batch.interruption !== "expired";
+  }, [deadline]);
   const retries = !expired && atLeastVersion(version, LOGIN_RETRY_VERSION) ? retryableLogins(batch) : [];
-  const resumeBlocked = batch.tasks.some(t => t.state === "suspended" && restricted.includes(t.supplier));
-  const issue = batch.interruption || counts.interrupted || counts.suspended;
+  const paused = batch.suppliers.flatMap(site => {
+    const codes = batch.tasks.filter(t => t.supplier === site && t.state === "suspended").map(t => t.query);
+    return codes.length ? [{ site, codes }] : [];
+  });
+  const resumeBlocked = paused.some(({ site }) => restricted.includes(site));
+  const canResume = paused.length > 0 && !expired && !disconnected && Boolean(batch.revision) &&
+    batch.interruption !== "storage_error" && batch.interruption !== "expired";
+  const resume = canResume && !active;
+  const waiting = canResume && active && !resumeBlocked;
+  const status = active ? "running" : counts.cancelled ? "cancelled"
+    : batch.interruption || counts.interrupted ? "error"
+    : resume ? "paused" : counts.suspended ? "error" : "completed";
   const messages = {
     window_closed: "La finestra di ricerca o la scheda di avanzamento è stata chiusa o spostata.",
     progress_lost: "Scheda di avanzamento ricaricata, cambiata o non verificabile. Chiudi manualmente la vecchia scheda.",
-    window_unavailable: !single && batch.suppliers.includes("granit")
+    window_unavailable: resume ? "Chrome non ha aperto la finestra separata."
+      : !single && batch.suppliers.includes("granit")
       ? "Finestra separata non disponibile. Per cercare più codici con Granit riprova in una nuova finestra separata."
       : "Finestra separata non disponibile. Puoi avviare una nuova ricerca nella finestra attuale.",
     expired: "Tempo massimo raggiunto. Avvia una nuova ricerca per i codici mancanti.",
@@ -205,21 +223,20 @@ export function ChromeBatchResults({ batch, version, changing, change, renderRes
   };
   return (
     <SearchResults provider="Chrome" partNumbers={batch.partNumbers} tasks={batch.tasks}
-      status={active ? "running" : counts.cancelled ? "cancelled" : issue ? "error" : "completed"}
+      status={status}
+      pause={waiting ? "waiting" : resume && !resumeBlocked ? "ready" : undefined}
       progressNote={batch.executionMode === "separate" ? "Finestra separata" : undefined}
       action={(
         <button type="button" disabled={changing} onClick={() => change()}>
-          {active ? single ? "Annulla ricerca" : "Annulla batch" : "Cancella risultati Chrome"}
+          {active ? single || pilotMode ? "Annulla ricerca" : "Annulla batch" : pilotMode ? "Cancella risultati" : "Cancella risultati Chrome"}
         </button>
       )}
       notice={<>
         {batch.interruption && messages[batch.interruption] + " "}
-        {(batch.cleanupUnverified || counts.cancelled > 0) && "Controlla e chiudi manualmente le eventuali schede di lavoro rimaste aperte. "}
-        {expired && counts.suspended > 0 && !batch.interruption && "Tempo per la ripresa scaduto. Avvia un nuovo batch per i codici mancanti. "}
+        {!active && !resume && (batch.cleanupUnverified || counts.cancelled > 0) && "Controlla e chiudi le eventuali schede dei fornitori rimaste aperte. "}
+        {expired && counts.suspended > 0 && batch.interruption !== "expired" && "Tempo per la ripresa scaduto. Cerca di nuovo i codici mancanti. "}
         {counts.storage_limit > 0 && "Limite di memoria raggiunto. Verifica le ricerche non salvate separatamente. "}
-        {retries.length > 0
-          ? "Dopo l’accesso scegli «Riprova ricerca» entro 30 minuti dall’avvio. Solo questa azione aggiorna il risultato del fornitore indicato."
-          : counts.intervention + counts.failed > 0 && "Controlla i fornitori indicati prima di avviare una nuova ricerca per i codici mancanti."}
+        {retries.length > 0 && "Per i codici con «Accesso richiesto», accedi e premi «Riprova ricerca» entro 30 minuti dall’avvio."}
       </>}
       renderResult={(result, task) => <>
         {renderResult(result)}
@@ -228,22 +245,30 @@ export function ChromeBatchResults({ batch, version, changing, change, renderRes
           retry={() => change({ type: "RETRY_LOGIN_TASK", taskId: task.id, sameAccount: true })} />}
       </>}
     >
-      {resume && <section className={styles.recovery}>
-        <strong>Ricerche mai avviate da riprendere · {counts.suspended}</strong>
-        {batch.tasks.some(t => t.supplier === "granit" && t.state === "suspended") &&
-          <p>Controlla i prezzi nelle eventuali schede Granit rimaste aperte e chiudile. Alla ripresa lascia visibile la nuova finestra senza cambiare scheda.</p>}
-        <p>Le ricerche interrotte o già eseguite non verranno ripetute.
-          {batch.executionMode && " Si aprirà una nuova finestra separata."} Ripresa disponibile entro 30 minuti dall’avvio.</p>
-        <ul>{batch.suppliers.map(site => {
-          const codes = batch.tasks.filter(t => t.supplier === site && t.state === "suspended").map(t => t.query);
-          return codes.length ? <li key={site}>{SUPPLIERS[site].name} · {codes.join(", ")}</li> : null;
-        })}</ul>
-        <label><input type="checkbox" checked={confirmed} onChange={event => setConfirmed(event.target.checked)} />
-          Ho verificato l’accesso agli stessi account e chiuso le eventuali schede di lavoro precedenti.</label>
-        <button type="button" disabled={!confirmed || changing || resumeBlocked} onClick={() => {
-          setConfirmed(false);
-          change({ type: "RESUME_BATCH" });
-        }}>Riprendi ricerca</button>
+      {waiting && <div className={styles.pauseNotice} role="status">
+        <strong>{paused.map(({ site }) => SUPPLIERS[site].name).join(", ")} in pausa.</strong>{" "}
+        Attendi la fine delle altre ricerche. Poi potrai premere «Riprendi ricerca».
+      </div>}
+      {resume && <section className={styles.recovery} aria-label="Ricerche in pausa">
+        <strong>{resumeBlocked ? "Verifica l’accesso prima di riprendere" : "Puoi riprendere la ricerca"}</strong>
+        <p>Riprendi entro le{" "}
+          <strong>{new Date(deadline).toLocaleTimeString("it-IT", { hour: "2-digit", minute: "2-digit" })}</strong>{" "}
+          (30 minuti dall’avvio). Partiranno solo le ricerche mai avviate. Conservi i risultati già ottenuti.</p>
+        <ul>{paused.map(({ site, codes }) =>
+          <li key={site}><b>{SUPPLIERS[site].name}</b> · {codes.join(", ")}</li>
+        )}</ul>
+        {paused.some(({ site }) => site === "granit")
+          ? <p>Controlla i prezzi nelle schede Granit rimaste aperte e chiudile. Lascia visibile la nuova finestra senza cambiare scheda.</p>
+          : batch.executionMode && <p>Alla ripresa si aprirà una nuova finestra separata.</p>}
+        <div className={styles.resumeActions}>
+          <label><input type="checkbox" checked={confirmed} disabled={changing || resumeBlocked}
+            onChange={event => setConfirmed(event.target.checked)} />
+            Ho verificato che gli account siano gli stessi e chiuso le schede di lavoro precedenti.</label>
+          <button type="button" disabled={!confirmed || changing || resumeBlocked} onClick={() => {
+            setConfirmed(false);
+            change({ type: "RESUME_BATCH" });
+          }}>Riprendi ricerca</button>
+        </div>
       </section>}
     </SearchResults>
   );

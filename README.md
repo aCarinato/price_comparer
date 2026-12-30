@@ -1,6 +1,6 @@
 # Ricambi Chiari
 
-## Pilot privato Viasanti · 0.9.0
+## Pilot privato Viasanti · app 0.9.1 · estensione 0.9.4
 
 - [Distribuzione, verifiche e ripristino](docs/viasanti-pilot-deployment.md)
 - [Guida rapida per gli operatori](docs/viasanti-guida-rapida.md)
@@ -14,7 +14,7 @@ npm --prefix extension ci
 PILOT_APP_ORIGIN=https://example.vercel.app npm run extension:package:pilot
 ```
 
-Distribuisci `dist/ricambi-chiari-extension-0.9.0.zip` solo dopo aver verificato l’origine stampata e completato le prove manuali. `PILOT_APP_ORIGIN` serve solo alla compilazione locale dell’estensione. Le build per localhost e per Viasanti hanno lo stesso ID e richiedono profili Chrome distinti.
+Distribuisci `dist/ricambi-chiari-extension-0.9.4.zip` solo dopo aver verificato l’origine stampata e completato le prove manuali. `PILOT_APP_ORIGIN` serve solo alla compilazione locale dell’estensione. Le build per localhost e per Viasanti hanno lo stesso ID e richiedono profili Chrome distinti.
 
 ## Sviluppo locale
 
@@ -120,9 +120,21 @@ Scegliere il metodo e i fornitori, inserire il codice e premere **Cerca offerte*
 | Chrome Extension | Tecno Garden, Errezeta Garden, Kramp, Granit | Da 1 a 10. Con Granit, da 2 in su solo in **Finestra separata** | Profilo Chrome, verifica alla selezione e durante la ricerca |
 | Agente AI | Tecno Garden, Errezeta Garden | 1 | Stesso accesso locale di Playwright, con modello Terra o Astra |
 
+### Come leggere i risultati
+
+Il riepilogo di ogni fornitore separa tre tipi di risultato anche quando la ricerca è completata.
+
+- **Codice articolo esatto** indica che il codice articolo coincide con quello cercato, inclusi prefissi e suffissi.
+- **Compatibilità dichiarata dal fornitore** indica che il codice completo compare tra i riferimenti originali o compatibili del prodotto.
+- **Suggerimento · da verificare** indica che manca una conferma per quel codice. Controlla i riferimenti prima di ordinare. Un codice nel titolo, un codice alternativo di Kramp o una sostituzione proposta da Granit restano suggerimenti senza una conferma separata.
+
+**Originale** e **Aftermarket** descrivono il tipo di articolo. Verifica sempre anche la corrispondenza. Se vedi **Solo suggerimenti**, ricontrolla il codice inserito, in particolare la parte dopo la barra. Per esempio, `182004340/1` e `182004340/10` restano due ricerche distinte.
+
+**Esito non verificato** indica che l’app non è riuscita a leggere o a confermare i risultati per quel codice. Controlla il sito del fornitore. **Nessun risultato** richiede la conferma esplicita del portale.
+
 ### Estensione Chrome locale
 
-Il pilot **0.9.0** confronta i fornitori in parallelo anche per un solo codice. Scegli **Chrome Extension** e usa **Abilita** per concedere il permesso ai singoli siti. **Sito abilitato** indica solo il permesso Chrome. Le sessioni di Playwright restano separate.
+Il pilot **0.9.4** confronta i fornitori in parallelo anche per un solo codice. Scegli **Chrome Extension** e usa **Abilita** per concedere il permesso ai singoli siti. **Sito abilitato** indica solo il permesso Chrome. Le sessioni di Playwright restano separate.
 
 Quando scegli Chrome Extension o selezioni un fornitore abilitato, l’estensione controlla l’accesso in una scheda temporanea. La verifica apre la pagina iniziale del portale senza inviare codici prodotto. Dopo **Abilita**, premi **Verifica**. Durante il controllo compare **Verifica in corso…**.
 
@@ -140,9 +152,9 @@ La finestra separata usa lo stesso profilo. Lascia che l’estensione gestisca l
 
 **Batch Granit sperimentale.** Mantieni visibile la finestra separata senza ridurla a icona. Chrome seleziona una nuova scheda Granit per ciascun codice e torna alla scheda di avanzamento tra una ricerca e l’altra. Durante la prova la finestra separata è tornata in primo piano a ogni nuova ricerca, interrompendo il lavoro nella finestra principale. Gli altri fornitori lavorano in background.
 
-Il pilot **0.9.0** attende fino a 12 secondi dalla comparsa dei risultati Granit se mancano prezzi netti attesi o disponibilità. Le offerte **da richiedere** o **non più fornibile** possono essere senza prezzo. Il riepilogo indica quante ricerche completate hanno restituito risultati parziali. Apri il codice per vedere quante offerte Granit sono rimaste senza prezzo netto.
+Il pilot **0.9.4** attende fino a 12 secondi dalla comparsa dei risultati Granit se mancano prezzi netti attesi o disponibilità. Le offerte **da richiedere** o **non più fornibile** possono essere senza prezzo. Il riepilogo indica quante ricerche completate hanno restituito risultati parziali. Apri il codice per vedere quante offerte Granit sono rimaste senza prezzo netto.
 
-Se mancano tutti i prezzi attesi, la scheda Granit resta aperta. L’estensione sospende le ricerche Granit rimanenti se non può confermare la chiusura della scheda precedente o se la finestra è ridotta a icona o la scheda di avanzamento non è attiva. Controlla i prezzi nelle eventuali schede Granit rimaste aperte e chiudile. Usa **Riprendi ricerca** per avviare solo le ricerche sospese. Per aggiornare un risultato parziale già acquisito, salva i dati che ti servono e avvia una nuova ricerca. [Esiti delle prove e procedura di verifica](docs/chrome-extension-progress.md#granit-batch-pilot-084)
+Se mancano tutti i prezzi attesi, la scheda Granit resta aperta. L’estensione sospende le ricerche Granit rimanenti se non può confermare la chiusura della scheda precedente o se la finestra è ridotta a icona o la scheda di avanzamento non è attiva. Con **In pausa · attendi**, lascia terminare le altre ricerche. Quando compare **Da riprendere**, controlla i prezzi nelle eventuali schede Granit rimaste aperte e chiudile. Verifica gli account e premi **Riprendi ricerca** entro l’orario indicato. Per aggiornare un risultato parziale già acquisito, salva i dati che ti servono e avvia una nuova ricerca. [Esiti delle prove e procedura di verifica](docs/chrome-extension-progress.md#granit-batch-pilot-084)
 
 **Recupero delle ricerche Chrome.** Lascia aperta la scheda originale dell’app. Puoi ricaricarla allo stesso indirizzo o usare **Riconnetti ricerca** dopo una disconnessione. Se chiudi o sposti la scheda in un’altra finestra, la ricerca viene fermata e cancellata. Una seconda scheda non può recuperarla. Se chiudi la finestra separata oppure chiudi o ricarichi la pagina di avanzamento, interrompi la ricerca. Puoi ancora consultare le offerte nella scheda originale.
 
@@ -177,7 +189,7 @@ Installazione manuale in Chrome:
 2. Attivare **Modalità sviluppatore**.
 3. Fare clic su **Carica estensione non pacchettizzata** e scegliere la cartella `chrome-mv3-pilot` indicata sopra, non la cartella `extension/` e non `.output/chrome-mv3`.
 4. Verificare che Chrome mostri l'ID `iecaedgjnjaihdmjignbdnkkbkemnmkd`.
-5. In un terminale separato eseguire `npm run dev`, quindi aprire `http://127.0.0.1:3000` oppure `http://localhost:3000`. L'indicatore deve mostrare **Estensione connessa**, **Versione 0.9.0** e **Protocollo 1**.
+5. In un terminale separato eseguire `npm run dev`, quindi aprire `http://127.0.0.1:3000` oppure `http://localhost:3000`. L'indicatore deve mostrare **Estensione connessa**, **Versione 0.9.4** e **Protocollo 1**.
 
 L'ID è stabile grazie alla chiave pubblica di sviluppo in `lib/extension/config.json`. La build locale consente messaggi esterni soltanto da `http://localhost:3000` e `http://127.0.0.1:3000`, con porta verificata anche dal service worker. La build `npm run extension:build:production` esclude la connessione locale e i permessi fornitore.
 
@@ -192,6 +204,10 @@ Per confrontare il codice `698369`:
 
 Il permesso opzionale `scripting` consente di leggere i dati visibili e usare i controlli di ricerca nella scheda dedicata. L'estensione usa `webRequest` per confermare la richiesta del filtro e l'eventuale blocco di accesso sulla stessa scheda. Entrambi sono richiesti insieme all'accesso al solo dominio Tecno Garden. Per provare il rifiuto, annullare la richiesta quando Chrome la mostra. I permessi sul sito si gestiscono da **Dettagli** dell'estensione in `chrome://extensions/`.
 
+Se Tecno Garden apre un nuovo catalogo senza confermare il filtro, l’estensione controlla il **Codice Tecno Garden** e i **Codici originali** di ogni articolo. Una confezione di filtri può riportare il codice esatto del contenuto solo nel titolo. In questo caso l’app mostra **Suggerimento · da verificare**. Controlla la compatibilità e la base del prezzo prima di confrontare una confezione con un pezzo singolo.
+
+Se Chrome conferma il codice inviato direttamente al catalogo, l’app può mostrare anche un unico suggerimento con un riferimento diverso. La corrispondenza resta da verificare. I suffissi come `/1` e `/10` restano distinti. **Nessun risultato** richiede la conferma della ricerca e un messaggio esplicito del fornitore. In caso di errore di lettura, controlla il portale.
+
 Per verificare la ricerca singola Granit, usare ad esempio `698369`.
 
 1. Nel profilo Chrome con l'estensione, verificare che la pagina Granit mostri **Il Mio GRANIT** dopo l'accesso. [Granit Parts](https://www.granit-parts.it/)
@@ -200,7 +216,7 @@ Per verificare la ricerca singola Granit, usare ad esempio `698369`.
 4. Se tutti i prezzi mancano nell'app, controllare se la scheda Granit lasciata aperta mostra **Lordo** e **Netto** per `33270302`. Copiare la riga **[Granit] Dati commerciali** dalla console.
 5. Per l'articolo `33270302`, verificare il nome **GRANIT Filtro aria** e confrontare **Lordo**, **Netto**, IVA e disponibilità con la pagina dei risultati. Controllare anche la confezione da sei di `7154216` e la dicitura **da richiedere** di `17587698369`.
 6. Per verificare l'esito vuoto, cercare `182004340/10` dall'app. Quando Granit conferma zero risultati, Chrome chiude la scheda di lavoro e torna all'app con **Nessun risultato**.
-7. Cercare `35061504` dall'app. Quando Granit sceglie `35061508` come alternativa, verificare che l'app mostri entrambi i codici e le offerte contrassegnate **Corrispondenza da verificare**.
+7. Cercare `35061504` dall'app. Quando Granit sceglie `35061508` come alternativa, verificare che l'app mostri entrambi i codici e le offerte contrassegnate **Suggerimento · da verificare**.
 8. Se appare **Accesso richiesto**, aprire Granit e accedere dal portale. Se appare **Accesso da verificare**, annotare lo stato e l'indicatore di accesso visibile. Se appare **Accesso bloccato**, fermare la prova e usare il link manuale.
 9. Verificare anche il rifiuto e la revoca del permesso da **Dettagli** in `chrome://extensions/`. Il rifiuto deve fermarsi prima di aprire Granit. Controllare che le schede preesistenti restino aperte ai rispettivi indirizzi.
 
@@ -208,7 +224,7 @@ Il manifest del pilot continua a dichiarare `webRequest` soltanto per Tecno Gard
 
 #### Confronto manuale Errezeta Garden per `35061504`
 
-1. Con il pilot `0.9.0`, accedere dal portale nel profilo Chrome dell'estensione. Cercare `35061504` sul sito e aprire i dettagli di ciascuna offerta. [Errezeta Garden](https://errezetagarden.com/)
+1. Con il pilot `0.9.4`, accedere dal portale nel profilo Chrome dell'estensione. Cercare `35061504` sul sito e aprire i dettagli di ciascuna offerta. [Errezeta Garden](https://errezetagarden.com/)
 2. Tornare all'app, lasciare solo `35061504` nel campo e selezionare **Chrome Extension** e solo **Errezeta Garden**. Premere **Abilita Errezeta Garden** se necessario e poi **Cerca offerte**. Lasciare la scheda di lavoro in background e verificare **Metodo: Chrome Extension** nel risultato.
 3. Eseguire la stessa ricerca con **Cerca offerte**, selezionando solo **Errezeta Garden** e **Playwright**. Verificare prima che la scheda mostri **Connesso** e che la sessione appartenga allo stesso account usato nel portale.
 4. Affiancare sito, Chrome e Playwright per codice articolo. Confrontare tutte le offerte e varianti, riferimenti, prezzo di listino, prezzo cliente, IVA, disponibilità e confezione. Annotare l'ora e gli eventuali scostamenti. Una quantità di confezione senza base prezzo dichiarata resta **base prezzo non verificata**.
@@ -217,9 +233,9 @@ Il riferimento storico del 29 ottobre 2026 è una sola offerta Playwright per `3
 
 #### Confronto manuale Kramp per `698369` e `35061504`
 
-1. Con il pilot `0.9.0`, accedere a Kramp dal portale nello stesso profilo Chrome dell'estensione. [Kramp Italia](https://www.kramp.com/shop-it/it)
+1. Con il pilot `0.9.4`, accedere a Kramp dal portale nello stesso profilo Chrome dell'estensione. [Kramp Italia](https://www.kramp.com/shop-it/it)
 2. Nell'app inserire `698369` e selezionare **Chrome Extension** e solo **Kramp**. Premere **Abilita Kramp** se necessario e poi **Cerca offerte**. Lasciare la scheda di lavoro in background. Verificare che **Metodo: Chrome Extension** compaia nel risultato.
-3. Eseguire `35061504` con lo stesso pulsante, poi ripetere `698369`. Controllare che il titolo e le schede corrispondano al codice della ricerca corrente. Per `35061504` confrontare il codice articolo e i riferimenti con tutti i suffissi. Le corrispondenze con riferimenti differenti devono restare **Corrispondenza da verificare**.
+3. Eseguire `35061504` con lo stesso pulsante, poi ripetere `698369`. Controllare che il titolo e le schede corrispondano al codice della ricerca corrente. Per `35061504` confrontare il codice articolo e i riferimenti con tutti i suffissi. Le corrispondenze con riferimenti differenti devono restare **Suggerimento · da verificare**.
 4. Affiancare il portale e **Cerca offerte** con solo **Kramp**, **Playwright** e una sessione Playwright dello stesso account. Per ciascun codice articolo verificare **Lordo**, **Netto**, disponibilità, **Unità** e **Quantità per confezione**. Annotare l'ora e gli eventuali scostamenti. L'IVA e la base prezzo restano da verificare.
 5. Se Kramp mostra **Promo**, aprire **Netto** sul portale. Confrontare il prezzo in vigore con quello accanto a **Promo** nell’app, sia nella riga chiusa sia nei dettagli. Il prezzo barrato non deve comparire come prezzo netto. Se la promozione è finita, ripetere il controllo con un articolo in offerta.
 
@@ -281,7 +297,7 @@ Ogni risultato API include inoltre una diagnostica strutturata e sicura composta
 - Se compare **Accesso richiesto** con Playwright, seleziona il fornitore e usa **Accedi** o **Accedi di nuovo**. Per Chrome, accedi nel profilo Chrome e premi **Ricontrolla**.
 - **Timeout**: verificare la connessione e riprovare manualmente; non ci sono retry automatici.
 - **Blocco di accesso/CAPTCHA**: aprire il sito manualmente. Il prototipo si ferma e non aggira la protezione.
-- **Errore di estrazione**: la struttura del sito potrebbe essere cambiata. I campi non verificabili non vengono inventati e un prezzo mancante non viene mostrato come zero.
+- **Esito non verificato**: la struttura del sito potrebbe essere cambiata. I campi non verificabili non vengono inventati e un prezzo mancante non viene mostrato come zero.
 - **Ricerca già in corso**: attendere la fine; non esiste una coda in background.
 - **“OPENAI_API_KEY non configurata”**: creare `.env.local` come sopra e riavviare il server.
 - **Modello non disponibile**: verificare nel progetto OpenAI l'accesso a `gpt-6.1-terra` o `gpt-6-astra`; provare prima Terra.

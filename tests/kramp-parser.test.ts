@@ -102,6 +102,18 @@ test("Kramp accetta il prezzo lordo e netto isolato e scarta quantità e importi
   }
 });
 
+test("Kramp keeps a suggested alternative distinct from the original code", () => {
+  const item = {
+    query: "182004340/10", supplierArticleCode: "400410", description: "Lama",
+    originalCodesLabel: "182004340/1", alternativeCodesLabel: "182004340/10",
+    url: "https://www.kramp.com/shop-it/it/p/lama", retrievedAt: "2026-10-30T00:00:00.000Z",
+  };
+  assert.equal(parseKrampProduct(item)?.matchKind, "uncertain");
+  assert.equal(parseKrampProduct(item)?.rawLabels["Codice alternativo"], "182004340/10");
+  assert.equal(parseKrampProduct({ ...item, query: item.originalCodesLabel })?.matchKind, "supplier_declared_compatibility");
+  assert.equal(parseKrampProduct({ ...item, query: "182004340" })?.matchKind, "uncertain");
+});
+
 test("riconosce compatibilità e confezione senza inventare il prezzo unitario", () => {
   const offer = parseKrampProduct({
     query: "698369",

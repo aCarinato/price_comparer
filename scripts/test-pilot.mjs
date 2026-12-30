@@ -6,6 +6,10 @@ import { join, resolve } from "node:path";
 import { chromium } from "playwright";
 import { pilotOrigin } from "../extension/scripts/origins.mjs";
 import { CHROME_EXTENSION_ID, EXTENSION_PROTOCOL_VERSION } from "../lib/extension/config.ts";
+import { batchReply, batchTasks, readBatch, unchangedReply } from "../lib/extension/batch-protocol.ts";
+import { granitLookupReply } from "../lib/extension/granit-protocol.ts";
+import { krampLookupReply } from "../lib/extension/kramp-protocol.ts";
+import { tecnoGardenLookupReply } from "../lib/extension/tecnogarden-protocol.ts";
 
 const app = pilotOrigin(process.env.PILOT_APP_ORIGIN);
 const build = resolve(".next");
@@ -17,8 +21,92 @@ for (const api of ["auth-sessions", "search", "batch-search"]) {
   assert.doesNotMatch(trace, /node_modules\/(playwright|openai)/i);
 }
 const { version } = JSON.parse(await readFile("extension/package.json", "utf8"));
+const { version: appVersion } = JSON.parse(await readFile("package.json", "utf8"));
 const zip = resolve("dist", "ricambi-chiari-extension-" + version + ".zip");
 const folder = await mkdtemp(join(tmpdir(), "ricambi-hosted-"));
+
+// Restore a synthetic comparison through the normal, validated status channel.
+// The permission and resume operations are exercised with real tabs in test-unified-search.
+async function checkComparison(page) {
+  await page.clock.install();
+  const [reference, typo] = ["182004340/1", "182004340/10"];
+  const selection = { partNumbers: [reference, typo], suppliers: ["tecnogarden", "kramp", "granit"], executionMode: "separate" };
+  const batchId = "paused-fixture";
+  const now = Date.now();
+  const tasks = batchTasks(batchId, selection).map(task => {
+    const finished = { ...task, startedAt: now, finishedAt: now, state: "completed" };
+    const empty = { status: "search_unrecognized", durationMs: 100, products: [], candidateCount: 0 };
+    if (task.supplier === "tecnogarden") {
+      return { ...finished, state: "failed", reply: tecnoGardenLookupReply(task.id, version, empty) };
+    }
+    if (task.supplier === "granit") {
+      if (task.query === typo) return { ...task, state: "suspended", finishedAt: now };
+      return { ...finished, reply: granitLookupReply(task.id, version, {
+        status: "collected", durationMs: 100, candidateCount: 1,
+        products: [{ supplierCode: "GR-123", references: reference, title: "Lama", availabilityText: "Disponibile" }],
+      }) };
+    }
+    const item = { supplierArticleCode: "KR-1", originalCodesLabel: reference, description: "Lama",
+      url: "https://www.kramp.com/shop-it/it/p/lama--1", customerPriceLabel: "12,60 €", availabilityText: "Disponibile" };
+    const products = task.query === typo ? [item] : [
+      { ...item, originalCodesLabel: typo }, { ...item, supplierArticleCode: reference, url: item.url + "2" },
+    ];
+    return { ...finished, reply: krampLookupReply(task.id, version, {
+      status: "collected", durationMs: 100, candidateCount: products.length, products,
+    }) };
+  });
+  const ready = { ...selection, batchId, revision: 2, startedAt: now, cleanupUnverified: true, tasks };
+  const waiting = { ...ready, revision: 1, tasks: tasks.map(t => t.query === typo && t.supplier === "kramp"
+    ? { ...t, state: "running", finishedAt: null, reply: null } : t) };
+  assert.ok(readBatch(ready, version));
+  assert.ok(readBatch(waiting, version));
+  await page.addInitScript(({ responses, unchanged, batchId }) => {
+    sessionStorage.setItem("ricambi.chrome.batch", batchId);
+    const send = chrome.runtime.sendMessage.bind(chrome.runtime);
+    chrome.runtime.sendMessage = (id, message, done) => {
+      if (message.type !== "GET_BATCH_STATUS") return send(id, message, done);
+      if (window.disconnected) return done(undefined);
+      const response = window.finished ? responses[1] : message.revision ? unchanged : responses[0];
+      done({ ...response, requestId: message.requestId });
+    };
+  }, { batchId, unchanged: unchangedReply("poll", version, batchId, waiting.revision),
+    responses: [waiting, ready].map(b => batchReply("poll", version, b, true)) });
+  await page.reload();
+  await page.getByText("Granit in pausa.", { exact: true }).waitFor();
+  const resume = page.getByRole("button", { name: "Riprendi ricerca" });
+  assert.equal(await resume.count(), 0);
+  assert.match(await page.locator('summary [data-state="suspended"]').innerText(), /attendi/);
+  await page.evaluate(() => { window.disconnected = true; });
+  const reconnect = page.getByRole("button", { name: "Riconnetti ricerca" });
+  await reconnect.waitFor();
+  assert.equal(await page.evaluate(() => sessionStorage.getItem("ricambi.chrome.batch")), batchId);
+  await page.evaluate(() => { window.disconnected = false; });
+  await reconnect.click();
+  await page.getByText("Granit in pausa.", { exact: true }).waitFor();
+  await page.evaluate(() => { window.finished = true; });
+  await resume.waitFor();
+  assert.ok(await resume.isDisabled());
+  assert.doesNotMatch(await page.locator("body").innerText(), /attendi la fine|avviare una nuova ricerca/i);
+  const row = page.locator(`details[data-code="${typo}"]`);
+  assert.match(await row.innerText(), /Finora solo suggerimenti/);
+  assert.match(await row.locator("summary [data-suggested]").innerText(), /1 suggerimento/);
+  await row.locator(":scope > summary").press("Enter");
+  await row.getByRole("link", { name: "Apri Tecno Garden" }).waitFor();
+  assert.match(await row.innerText(), /Esito non verificato/);
+  assert.equal(await row.locator('[data-match="uncertain"]').count(), 1);
+  assert.ok(await row.locator("details[data-offer] summary").getByText("Rif. produttore · " + reference, { exact: true }).isVisible());
+  const mixed = page.locator(`details[data-code="${reference}"]`);
+  await mixed.locator(":scope > summary").press("Enter");
+  assert.deepEqual(await mixed.locator("[data-match]").evaluateAll(nodes => nodes.map(n => n.dataset.match)),
+    ["exact_reference", "uncertain", "supplier_declared_compatibility"]);
+  await page.setViewportSize({ width: 390, height: 840 });
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  await page.clock.fastForward(30 * 60_000 + 1000);
+  await page.getByText(/Tempo per la ripresa scaduto/).waitFor();
+  assert.equal(await resume.count(), 0);
+  assert.doesNotMatch(await row.innerText(), /Da riprendere|In pausa · attendi/);
+  console.log("PASS stale search, reconnect, Granit wait, resume and expiry, unverified Tecno, mixed and suggestion-only references");
+}
 
 async function fixture(installed) {
   const context = await chromium.launchPersistentContext("", {
@@ -69,7 +157,7 @@ async function fixture(installed) {
       await copy.click();
       await text("Informazioni copiate");
       const report = await page.evaluate(() => navigator.clipboard.readText());
-      assert.ok(report.includes("Estensione " + version + " · Protocollo app " + EXTENSION_PROTOCOL_VERSION));
+      assert.ok(report.includes(`App ${appVersion} · Estensione ${version} · Protocollo app ${EXTENSION_PROTOCOL_VERSION}`));
       assert.match(report, /GRANIT_PERMESSO/);
       assert.doesNotMatch(report, /https|PRIVATE/);
       const probe = await context.newPage();
@@ -94,6 +182,11 @@ async function fixture(installed) {
       assert.doesNotMatch(await page.locator("body").innerText(), /PRIVATE-ERROR|Playwright|Agente AI/);
       await page.reload();
       await text("Estensione connessa");
+      await page.evaluate(() => sessionStorage.setItem("ricambi.chrome.batch", "stale-search"));
+      await page.reload();
+      await page.waitForFunction(() => sessionStorage.getItem("ricambi.chrome.batch") === null);
+      assert.deepEqual(await page.locator("main").getByRole("alert").allTextContents(), []);
+      await checkComparison(page);
       console.log("PASS unchanged ZIP, real HTTPS handshake, permission gate, Granit mode, limit, clipboard, rejected origins, disconnect and reload");
     } else {
       await page.evaluate(() => Object.defineProperty(navigator, "clipboard", { value: undefined }));

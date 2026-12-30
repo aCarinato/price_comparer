@@ -1,9 +1,10 @@
 import {
+  determineMatchKind,
   normalizeWhitespace,
   parseItalianMoney,
   splitReferences,
 } from "./normalization";
-import type { MatchKind, Offer } from "./types";
+import type { Offer } from "./types";
 
 export interface KrampProductSnapshot {
   query: string;
@@ -95,14 +96,6 @@ export function parseKrampAttributes(rowTexts: string[]) {
   };
 }
 
-function determineMatch(snapshot: KrampProductSnapshot, references: string[]): MatchKind {
-  const expected = snapshot.query.toLocaleUpperCase("it-IT");
-  const exact = (value: string) => value.toLocaleUpperCase("it-IT") === expected;
-  if (exact(snapshot.supplierArticleCode)) return "exact_reference";
-  if (references.some(exact)) return "supplier_declared_compatibility";
-  return "uncertain";
-}
-
 function parsePackQuantity(label?: string): number | undefined {
   const match = normalizeWhitespace(label ?? "").match(/^(\d+)\s*(?:pz\.?|pezz[oi])?$/i);
   if (!match) return undefined;
@@ -138,7 +131,8 @@ export function parseKrampProduct(snapshot: KrampProductSnapshot): Offer | undef
       : undefined,
     classification: "unknown",
     classificationLabel: "Non dichiarata dal fornitore",
-    matchKind: determineMatch(snapshot, manufacturerReferences),
+    // Keep alternative codes visible without treating them as original references.
+    matchKind: determineMatchKind(snapshot.query, supplierArticleCode, splitReferences(snapshot.originalCodesLabel ?? "")),
     listPrice,
     customerPrice,
     ...(customerPrice && snapshot.promotion === true ? { promotion: true } : {}),

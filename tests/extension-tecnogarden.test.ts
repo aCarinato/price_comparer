@@ -134,3 +134,28 @@ test("the shared parser preserves net price, references, packaging and stock", (
   assert.equal(isTecnoGardenPriceLabel("1234,56 €"), false);
   assert.equal(isTecnoGardenPriceLabel("1.234,56 EUR IVA inclusa"), true);
 });
+
+test("Tecno Garden suggestions keep their own references and never imply fit from a pack title or a similar code", () => {
+  const now = "2026-12-30T12:17:56.383Z";
+  function suggestion(query: string, product: TecnoGardenProductSnapshot) {
+    const [result] = tecnoGardenSearchResponse(query, {
+      status: "collected", candidateCount: 1, durationMs: 1200, products: [product],
+    }, now, now).results;
+    assert.equal(result.status, "partial");
+    const [offer] = result.offers;
+    assert.equal(offer.matchKind, "uncertain");
+    assert.deepEqual(offer.manufacturerReferences, [product.references]);
+    return offer;
+  }
+  const pack = suggestion("698369", {
+    ...fixture, supplierCode: "4216", references: "4216", title: "Confezione 6 filtri 698369",
+    nature: "BRIGGS & STRATTON", listPriceLabel: "€ 31,75", customerPriceLabel: "€ 20,64",
+  });
+  assert.equal(pack.packQuantity, 6);
+  assert.equal(pack.priceBasis, "unknown");
+  assert.equal(pack.customerPrice?.minorUnits, 2064);
+  const blade = suggestion("182004340/1", {
+    ...fixture, supplierCode: "400410", references: "82004340", title: "Lunghezza 520 mm Twin Cut 102 oraria",
+  });
+  assert.equal(blade.supplierArticleCode, "400410");
+});

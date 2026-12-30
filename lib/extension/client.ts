@@ -140,7 +140,7 @@ export async function authorizeComparison(partNumber: string, suppliers: ResultS
 
 export class BatchUnavailableError extends Error {
   constructor() {
-    super("Batch non disponibile in questa scheda Chrome. Dopo il riavvio di Chrome o dell’estensione avvia una nuova ricerca.");
+    super("La ricerca non è più disponibile. Controlla le schede aperte prima di riprovare.");
   }
 }
 

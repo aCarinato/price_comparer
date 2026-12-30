@@ -18,15 +18,22 @@ export function classifyTecnoGardenSearchEvidence(input: {
     : "unrecognized";
 }
 
+export function tecnoGardenFilterValuesMatchQuery(
+  filters: readonly unknown[],
+  expectedQuery: string,
+): boolean {
+  const value = filters[0];
+  if (filters.length !== 1 || typeof value !== "string" || value.length > 4096) return false;
+  const codes = new URLSearchParams(value).getAll("fulltextdata");
+  return codes.length === 1 && codes[0]?.trim() === expectedQuery.trim();
+}
+
 export function tecnoGardenFilterRequestMatchesQuery(
   postData: string | null,
   expectedQuery: string,
 ): boolean {
   if (!postData) return false;
-  const request = new URLSearchParams(postData);
-  const filters = request.get("_filters");
-  if (!filters) return false;
-  return new URLSearchParams(filters).get("fulltextdata")?.trim() === expectedQuery.trim();
+  return tecnoGardenFilterValuesMatchQuery(new URLSearchParams(postData).getAll("_filters"), expectedQuery);
 }
 
 export function classifyErrezetaSearchEvidence(input: {

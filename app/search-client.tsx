@@ -7,8 +7,9 @@ import { FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import { atLeastVersion, batchLimit, COMPARISON_VERSION, GRANIT_BATCH_VERSION, LOCAL_SUPPLIERS, METHOD_IDS, METHODS, SUPPLIER_IDS, SUPPLIERS, UNIFIED_VERSION, WINDOW_VERSION, supplierAvailability, type ExecutionMethod } from "@/lib/providers/capabilities";
 import { getLocalSessions, updateLocalSession } from "@/lib/providers/local-sessions";
 import { cancelBatch, executeSearch, getBatch, searchIssue } from "@/lib/providers/search";
-import { confirmedEmpty, permissionDenied, resultHeading } from "@/lib/providers/outcomes";
+import { confirmedEmpty, groupOffers, matchSummary, permissionDenied, resultHeading } from "@/lib/providers/outcomes";
 import { granitProductUrl } from "@/lib/suppliers/granit-site";
+import { splitReferences } from "@/lib/suppliers/normalization";
 import { parsePartNumberLines } from "@/lib/search-input";
 import type { SupplierLoginPublicState as SupplierLoginState } from "@/lib/suppliers/login-manager";
 import type { AgentModel, BatchSearchJob, DisplaySupplierLookupResult, LookupDiagnosticCode, LookupPhaseName, MatchKind, Offer, ResultSupplierId, SearchResponse, SupplierId } from "@/lib/suppliers/types";
@@ -28,15 +29,15 @@ const STATUS_LABELS: Record<DisplaySupplierLookupResult["status"], string> = {
   timeout: "Tempo scaduto",
   access_blocked: "Accesso bloccato",
   navigation_error: "Errore di navigazione",
-  extraction_error: "Errore di estrazione",
+  extraction_error: "Esito non verificato",
   configuration_error: "Configurazione mancante",
   agent_error: "Errore dell'agente",
 };
 
 const MATCH_LABELS: Record<MatchKind, string> = {
-  exact_reference: "Riferimento esatto",
+  exact_reference: "Codice articolo esatto",
   supplier_declared_compatibility: "Compatibilità dichiarata dal fornitore",
-  uncertain: "Corrispondenza da verificare",
+  uncertain: "Suggerimento · da verificare",
 };
 
 const PHASE_LABELS: Record<LookupPhaseName, string> = {
@@ -55,7 +56,7 @@ const DIAGNOSTIC_LABELS: Record<LookupDiagnosticCode, string> = {
   extension_login_link: "Comando «Accedi» visibile",
   extension_http_401: "Il portale richiede l’autenticazione (HTTP 401)",
   access_block_detected: "Blocco di accesso rilevato",
-  search_results_confirmed: "Risultati della ricerca confermati",
+  search_results_confirmed: "Prodotti letti sul sito",
   search_no_matches_confirmed: "Assenza di risultati confermata dal portale",
   search_structure_unrecognized: "Struttura dell'esito non riconosciuta",
   product_filter_no_relevant_offers: "Nessuna offerta pertinente dopo la verifica",
@@ -99,6 +100,17 @@ function OfferImage({ offer }: { offer: Offer }) {
 function OfferCard({ offer, compact }: { offer: Offer; compact: boolean }) {
   const showsGrossAndNet = offer.supplier === "kramp" || offer.supplier === "granit";
   const opensGranitResults = offer.supplier === "granit" && !granitProductUrl(offer.productUrl);
+  const alternativeCodes = offer.supplier === "kramp" && offer.rawLabels["Codice alternativo"];
+  const originals = alternativeCodes ? splitReferences(offer.rawLabels["Codice originale"] ?? "") : offer.manufacturerReferences;
+  const match = <>
+    <small className={styles.match} data-match={offer.matchKind}>{MATCH_LABELS[offer.matchKind]}</small>
+    {offer.matchKind === "uncertain" && (
+      <small className={styles.suggestedRefs}>
+        {originals.length ? `Rif. produttore · ${originals.slice(0, 2).join(", ")}` : "Riferimenti produttore non indicati"}
+        {originals.length > 2 && ` (+${originals.length - 2})`}
+      </small>
+    )}
+  </>;
   const customerPrice = (
     <strong>
       {offer.customerPrice?.displayed ?? "Non disponibile"}
@@ -113,7 +125,10 @@ function OfferCard({ offer, compact }: { offer: Offer; compact: boolean }) {
   const facts = (
     <>
       <dl className={styles.details}>
-        <div><dt>Riferimenti produttore</dt><dd>{offer.manufacturerReferences.join(", ") || "Non indicati"}</dd></div>
+        {alternativeCodes ? <>
+          <div><dt>Codici originali</dt><dd>{offer.rawLabels["Codice originale"] || "Non indicati"}</dd></div>
+          <div><dt>Codici alternativi</dt><dd>{alternativeCodes}</dd></div>
+        </> : <div><dt>Riferimenti produttore</dt><dd>{offer.manufacturerReferences.join(", ") || "Non indicati"}</dd></div>}
         <div><dt>Marca prodotto</dt><dd>{offer.productBrand ?? "Non identificata"}</dd></div>
         <div><dt>Natura (dato fornitore)</dt><dd>{offer.classificationLabel}</dd></div>
         <div><dt>Disponibilità</dt><dd>{offer.availabilityText ?? "Non verificata"}</dd></div>
@@ -145,7 +160,7 @@ function OfferCard({ offer, compact }: { offer: Offer; compact: boolean }) {
         </span>
         <span className={styles.product}>
           <strong>{offer.description}</strong>
-          <small data-match={offer.matchKind}>{MATCH_LABELS[offer.matchKind]}</small>
+          {match}
         </span>
         <span className={styles.availability}>{offer.availabilityText ?? "Disponibilità non verificata"}</span>
         <span className={styles.rowPrice}>
@@ -170,7 +185,7 @@ function OfferCard({ offer, compact }: { offer: Offer; compact: boolean }) {
         <OfferImage key={offer.imageUrl ?? "senza-immagine"} offer={offer} />
         <div className={styles.offerContent}>
           <h3>{offer.description}</h3>
-          <p className={styles.match}>{MATCH_LABELS[offer.matchKind]}</p>
+          {match}
           {facts}
         </div>
       </div>
@@ -180,14 +195,18 @@ function OfferCard({ offer, compact }: { offer: Offer; compact: boolean }) {
 }
 
 function SupplierResultBlock({ supplierResult }: { supplierResult: DisplaySupplierLookupResult }) {
+  const groups = groupOffers([supplierResult]);
+  const matches = [...groups.exact_reference, ...groups.supplier_declared_compatibility];
+  const suggestions = groups.uncertain;
   const chromeLookup = supplierResult.run?.method === "chrome_extension";
   const manualSupplier = SUPPLIERS[supplierResult.supplier];
   const showManualLink = chromeLookup && ["login_required", "access_unverified", "access_blocked",
     "navigation_error", "extraction_error"].includes(supplierResult.status);
   const label = permissionDenied(supplierResult) ? "Permesso Chrome richiesto"
+    : supplierResult.status === "success" && supplierResult.offers.length ? matchSummary(groups)
     : supplierResult.status === "no_matches" && !confirmedEmpty(supplierResult) ? "Nessuna offerta pertinente verificata" : STATUS_LABELS[supplierResult.status];
   const compact = chromeLookup || supplierResult.run?.method === "deterministic";
-  const foldMetadata = compact && supplierResult.offers.length > 0;
+  const foldMetadata = compact && (supplierResult.offers.length > 0 || supplierResult.status === "extraction_error");
   const metadata = supplierResult.run && (
     <div className={styles.runMetadata}>
       <span>Metodo: {METHODS[supplierResult.run.method].label}</span>
@@ -209,9 +228,18 @@ function SupplierResultBlock({ supplierResult }: { supplierResult: DisplaySuppli
       ))}
     </div>
   );
+  function offerList(offers: Offer[]) {
+    return (
+      <div className={compact ? styles.offerRows : styles.offerList}>
+        {offers.map(offer => (
+          <OfferCard compact={compact} key={`${offer.supplier}-${offer.supplierArticleCode}-${offer.productUrl}`} offer={offer} />
+        ))}
+      </div>
+    );
+  }
   return (
     <div>
-      <div className={`${styles.supplierStatus} ${styles[supplierResult.status]}`}>
+      <div className={`${styles.supplierStatus} ${styles[supplierResult.status]}`} data-suggested={suggestions.length > 0 || undefined}>
         <strong>{supplierResult.supplierName}: {label}</strong>
         {supplierResult.message && <span>{supplierResult.message}</span>}
         {showManualLink && (
@@ -225,11 +253,14 @@ function SupplierResultBlock({ supplierResult }: { supplierResult: DisplaySuppli
         )}
       </div>
       {!foldMetadata && metadata}
-      <div className={compact ? styles.offerRows : styles.offerList}>
-        {supplierResult.offers.map(offer => (
-          <OfferCard compact={compact} key={`${offer.supplier}-${offer.supplierArticleCode}-${offer.productUrl}`} offer={offer} />
-        ))}
-      </div>
+      {matches.length > 0 && offerList(matches)}
+      {suggestions.length > 0 && (
+        <section className={styles.suggestions} aria-label={`Suggerimenti di ${supplierResult.supplierName}`}>
+          <p><strong>Compatibilità con {supplierResult.query} da verificare.</strong>{" "}
+            Confronta i riferimenti del produttore prima di ordinare.</p>
+          {offerList(suggestions)}
+        </section>
+      )}
     </div>
   );
 }
@@ -584,10 +615,11 @@ export default function SearchClient() {
                   {!busy && suppliers.some(id => chrome.permissions[id] && chrome.sessions[id]?.status === "login_required") && (
                     <p>Dopo l’accesso premi «Ricontrolla» sul fornitore indicato come «Non connesso».</p>
                   )}
-                  {pilotMode && <p>Seleziona i fornitori, abilita i siti richiesti e premi «Verifica» per controllare gli accessi.</p>}
-                  <p>Lascia aperta la scheda dell’app e non selezionare le schede di lavoro in background.</p>
+                  {pilotMode && !suppliers.length && <p>Seleziona i fornitori e abilita i siti richiesti.</p>}
+                  {pilotMode && !busy && suppliers.some(id => chrome.permissions[id] && !chrome.sessions[id]) &&
+                    <p>Premi «Verifica» per controllare l’accesso prima della ricerca.</p>}
                   {hasRestriction && <p role="alert">Accesso bloccato. Controlla il portale prima di verificare di nuovo o deseleziona il fornitore.</p>}
-                  {chromeJob.batch && !busy && <p>Una nuova ricerca Chrome sostituirà i risultati precedenti.</p>}
+                  {chromeJob.batch && !busy && <p>Una nuova ricerca sostituisce i risultati attuali.</p>}
                 </> : <p>Accedi ai portali nel tuo profilo Chrome. {partNumbers.length > 1
                   ? "Lascia le schede di lavoro in background e usa gli stessi account. Se chiudi la scheda dell’app, la ricerca si ferma e perdi i risultati."
                   : "L’estensione verifica l’accesso durante la ricerca, un fornitore alla volta."}</p>}
@@ -615,12 +647,11 @@ export default function SearchClient() {
               <p>{!chrome.version || !atLeastVersion(chrome.version, WINDOW_VERSION)
                 ? `La finestra separata richiede l’estensione ${WINDOW_VERSION} o successiva.`
                 : separateWindow
-                  ? "Lascia aperta la finestra separata fino alla fine della ricerca. Non ricaricare la scheda di avanzamento."
+                  ? "Tieni aperte questa pagina e la finestra separata. Non cambiare né ricaricare le schede di ricerca."
                   : granitBatch ? "Con Granit e più codici scegli «Finestra separata»."
-                    : "Le schede dei fornitori si aprono qui in background, tranne Granit."}</p>
+                    : "Tieni aperta questa pagina e lascia le schede dei fornitori in background, tranne Granit."}</p>
               {granitBatch && separateWindow && (
-                <p><strong>{pilotMode ? "Granit può passare in primo piano." : "Batch Granit sperimentale."}</strong> Lascia la finestra separata visibile.
-                  Chrome seleziona la scheda Granit per ogni codice. Non cambiare scheda in quella finestra.</p>
+                <p><strong>{pilotMode ? "Granit passa in primo piano." : "Batch Granit sperimentale."}</strong> Lascia visibile la finestra separata.</p>
               )}
             </fieldset>
           )}
@@ -643,7 +674,7 @@ export default function SearchClient() {
               aria-describedby="search-hint"
             />
             <button type="submit" disabled={blocked}>
-              {loading || chromeJob.active ? partNumbers.length > 1 ? "Batch in corso…" : "Ricerca in corso…"
+              {loading || chromeJob.active ? "Ricerca in corso…"
                 : partNumbers.length > 1 && METHODS[method].batch ? `Cerca ${partNumbers.length} codici` : "Cerca offerte"}
             </button>
           </div>
@@ -675,6 +706,7 @@ export default function SearchClient() {
       {method !== "deterministic" && response && <SearchResponseBlock response={response} />}
       {isChrome && chromeJob.batch && (
         <ChromeBatchResults key={chromeJob.batch.batchId} batch={chromeJob.batch} version={chromeJob.version}
+          disconnected={chromeJob.disconnected}
           changing={chromeJob.changing || chromeJob.disconnected || loading || Boolean(enabling) || chrome.checking}
           restricted={restricted} change={chromeJob.change}
           renderResult={result => <SupplierResultBlock key={result.supplier} supplierResult={result} />} />

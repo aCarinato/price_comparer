@@ -99,7 +99,7 @@ test("one reference runs in order, never overlaps, retains offers and reports a 
     "search_results_confirmed", "lookup_timeout", "extension_permission_denied", "extension_unavailable",
   ]);
   assert.equal(response.results[0].offers[0].customerPrice?.minorUnits, 1250);
-  assert.match(resultHeading(response.results), /parziale.*1 offerta/);
+  assert.match(resultHeading(response.results), /parziale.*1 codice esatto/);
   assert.doesNotMatch(JSON.stringify(response), /private runtime/);
 });
 

@@ -3,7 +3,7 @@ import test from "node:test";
 import { POST as search } from "../app/api/search/route";
 import { POST as batch } from "../app/api/batch-search/route";
 import { LOCAL_SUPPLIERS, SUPPLIER_IDS, supplierAvailability, supportsMethod } from "../lib/providers/capabilities";
-import { resultHeading } from "../lib/providers/outcomes";
+import { groupOffers, resultHeading } from "../lib/providers/outcomes";
 import { executeSearch } from "../lib/providers/search";
 import { getSupplierAdapter } from "../lib/suppliers";
 import { makeLookupDiagnostics } from "../lib/suppliers/lookup-diagnostics";
@@ -63,8 +63,9 @@ test("headings require a fully confirmed empty comparison, independent of suppli
   const denied = outcome("configuration_error");
   denied.diagnostics = [{ code: "extension_permission_denied" }];
   assert.equal(resultHeading([empty, empty]), "Nessun risultato");
-  assert.equal(resultHeading([success, empty]), "1 offerta trovata");
-  assert.equal(resultHeading([success, success]), "2 offerte trovate");
+  assert.equal(resultHeading([success, empty]), "1 codice esatto");
+  assert.equal(resultHeading([success, success]), "2 codici esatti");
+  assert.equal(resultHeading([outcome("extraction_error")]), "Esito non verificato");
   assert.equal(resultHeading([denied]), "Permesso Chrome richiesto");
   assert.equal(resultHeading([outcome("login_required")]), "Accesso richiesto");
   assert.match(resultHeading([denied, outcome("login_required")]), /Accesso o permesso/);
@@ -78,9 +79,22 @@ test("headings require a fully confirmed empty comparison, independent of suppli
     "timeout", "extraction_error", "agent_error", "navigation_error"] as const) {
     const failure = outcome(status);
     assert.match(resultHeading([failure, empty]), /incompleta/);
-    assert.match(resultHeading([failure, success]), /parziale.*1 offerta/);
+    assert.match(resultHeading([failure, success]), /parziale.*1 codice esatto/);
     assert.equal(resultHeading([failure, success]), resultHeading([success, failure]));
   }
+});
+
+test("a successful search can be suggestions only, even when a supplier substitutes an apparently exact code", () => {
+  const suggestion = { ...product, matchKind: "uncertain" as const };
+  const declared = { ...product, supplierArticleCode: "ABC", manufacturerReferences: [query], matchKind: "supplier_declared_compatibility" as const };
+  const only = { ...outcome("success"), offers: [suggestion] };
+  assert.equal(resultHeading([only]), "1 suggerimento");
+  assert.equal(resultHeading([only, outcome("no_matches"), outcome("extraction_error")]), "Risultato parziale · 1 suggerimento");
+  const mixed = { ...only, offers: [suggestion, declared, product] };
+  assert.deepEqual(groupOffers([mixed]), {
+    exact_reference: [product], supplier_declared_compatibility: [declared], uncertain: [suggestion],
+  });
+  assert.equal(resultHeading([mixed, only]), "1 codice esatto · 1 compatibilità dichiarata · 2 suggerimenti");
 });
 
 function post(data: object) {
@@ -110,7 +124,7 @@ test("simultaneous POSTs share one lock and rejected adapters leave completed of
   assert.equal(data.results[0].diagnostics[0].code, "unexpected_lookup_error");
   assert.doesNotMatch(JSON.stringify(data), /private message/);
   assert.equal(data.results[1].offers[0].supplierArticleCode, query);
-  assert.match(resultHeading(data.results), /parziale.*1 offerta/);
+  assert.match(resultHeading(data.results), /parziale.*1 codice esatto/);
 });
 
 test("partial local responses cannot present a missing or misrouted supplier as a confirmed empty result", async t => {

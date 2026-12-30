@@ -28,7 +28,7 @@ test("preserva il codice Errezeta e verifica il trattamento fiscale mostrato", (
   assert.equal(offer.imageUrl, "https://errezetagarden.com/1234-large_default/example.jpg");
 });
 
-test("riconosce la confezione senza inventare una base prezzo", () => {
+test("riconosce la confezione senza dedurre la compatibilità dal solo titolo", () => {
   const offer = parseErrezetaProduct({
     query: "698369",
     url: "https://errezetagarden.com/briggs/example.html",
@@ -45,5 +45,15 @@ test("riconosce la confezione senza inventare una base prezzo", () => {
   assert.equal(offer.packQuantity, 6);
   assert.equal(offer.priceBasis, "unknown");
   assert.equal(offer.productBrand, "BRIGGS & STRATTON");
-  assert.equal(offer.matchKind, "supplier_declared_compatibility");
+  assert.equal(offer.matchKind, "uncertain");
+});
+
+test("Errezeta requires the complete reference, including its suffix, in a code field", () => {
+  const item = {
+    query: "182004340/10", supplierArticleCode: "400410", description: "Lama 182004340/10",
+    url: "https://errezetagarden.com/lame/example.html", retrievedAt: "2026-10-29T00:00:00.000Z",
+  };
+  assert.equal(parseErrezetaProduct({ ...item, compatibleCodesLabel: "182004340/1" })?.matchKind, "uncertain");
+  assert.equal(parseErrezetaProduct({ ...item, compatibleCodesLabel: item.query })?.matchKind, "supplier_declared_compatibility");
+  assert.equal(parseErrezetaProduct({ ...item, supplierArticleCode: item.query })?.matchKind, "exact_reference");
 });

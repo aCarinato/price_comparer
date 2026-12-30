@@ -1,10 +1,11 @@
 import {
+  determineMatchKind,
   detectVatTreatment,
   normalizeWhitespace,
   parseItalianMoney,
   splitReferences,
 } from "./normalization";
-import type { MatchKind, Offer } from "./types";
+import type { Offer } from "./types";
 
 export interface ErrezetaProductSnapshot {
   query: string;
@@ -19,17 +20,6 @@ export interface ErrezetaProductSnapshot {
   availabilityText?: string;
   imageUrl?: string;
   retrievedAt: string;
-}
-
-function determineMatch(snapshot: ErrezetaProductSnapshot, references: string[]): MatchKind {
-  const query = snapshot.query.toLocaleUpperCase("it-IT");
-  const exact = (value: string) => value.toLocaleUpperCase("it-IT") === query;
-  if (exact(snapshot.supplierArticleCode)) return "exact_reference";
-  if (references.some(exact)) return "supplier_declared_compatibility";
-  if (snapshot.description.toLocaleUpperCase("it-IT").match(new RegExp(`(?:^|[^A-Z0-9])${query.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?:$|[^A-Z0-9])`))) {
-    return "supplier_declared_compatibility";
-  }
-  return "uncertain";
 }
 
 function cleanManufacturer(label?: string): string | undefined {
@@ -75,7 +65,8 @@ export function parseErrezetaProduct(snapshot: ErrezetaProductSnapshot): Offer |
     productBrand: cleanManufacturer(snapshot.manufacturerLabel),
     classification: "unknown",
     classificationLabel: "Non dichiarata dal fornitore",
-    matchKind: determineMatch(snapshot, references),
+    // A code in a product title alone does not establish compatibility.
+    matchKind: determineMatchKind(snapshot.query, supplierArticleCode, references),
     listPrice,
     customerPrice,
     vatTreatment: detectVatTreatment(vatLabel),

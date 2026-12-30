@@ -57,6 +57,16 @@ test("Tecno Garden lega i risultati al codice nel payload del filtro senza conse
   );
 });
 
+test("Tecno Garden rejects ambiguous filter requests and preserves exact part numbers", () => {
+  const post = (values: string[]) => new URLSearchParams(values.map(value => ["_filters", value])).toString();
+  const exact = "fulltextdata=00698369%2F1";
+  const other = "fulltextdata=00698369%2F10";
+  assert.ok(tecnoGardenFilterRequestMatchesQuery(post([exact]), "00698369/1"));
+  for (const body of [post([other]), post([exact, other]), post([exact + "&" + other])]) {
+    assert.equal(tecnoGardenFilterRequestMatchesQuery(body, "00698369/1"), false);
+  }
+});
+
 test("Errezeta non trasforma una pagina vuota o una query precedente in nessun risultato", () => {
   assert.equal(classifyErrezetaSearchEvidence({
     expectedQuery: "698369",

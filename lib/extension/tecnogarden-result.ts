@@ -14,7 +14,7 @@ const TERMINAL_STATUSES: Record<Exclude<TecnoGardenLookupStatus, "collected">, R
   tab_closed: ["navigation_error", "La scheda di ricerca è stata chiusa.", "extension_tab_closed"],
   tab_released: ["navigation_error", "Chrome ha interrotto il controllo della scheda di ricerca.", "extension_tab_released"],
   timeout: ["timeout", "La ricerca in Chrome ha superato il limite di 60 secondi."],
-  search_unrecognized: ["extraction_error", "La pagina Tecno Garden non ha confermato un esito aggiornato per questo codice.", "search_structure_unrecognized"],
+  search_unrecognized: ["extraction_error", "Controlla il codice completo e ripeti la ricerca sul sito di Tecno Garden.", "search_structure_unrecognized"],
   navigation_error: ["navigation_error", "Impossibile completare la navigazione su Tecno Garden."],
 };
 

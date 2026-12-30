@@ -17,6 +17,16 @@ const catalogue = "/catalogo-articoli";
 const detailPath = catalogue + "/prodotti/fixture/";
 const filterPath = "/Async/Filter/ExecuteFilter";
 const query = "00698369";
+const packCode = "698369";
+const catalogueCodes = ["310300", packCode, "4216"];
+const bladeCode = "182004340/1";
+const wrongCode = "182004340/10";
+function lookupCode(scenario) {
+  if (scenario === "direct-pack" || scenario === "direct-post") return packCode;
+  if (scenario === "direct-post-blade" || scenario === "direct-post-conflict") return bladeCode;
+  if (["direct-post-empty", "direct-post-broad", "direct-pack-suffix"].includes(scenario)) return wrongCode;
+  return query;
+}
 const cards = [
   '<div class="ecCatalogComp-cell"><a href="' + detailPath + 'netto">Confezione da 6 filtri</a></div>',
   '<div class="ecCatalogComp-cell"><a href="' + detailPath + 'listino">Solo listino</a></div>',
@@ -24,11 +34,11 @@ const cards = [
 const catalogueHtml = '<input placeholder="Cerca prodotto" value="' + query +
   '"><div class="ecCatalogComp-cells">' + cards + '</div>';
 
-function appFixture(automatic) {
+function appFixture(automatic, partNumber) {
   return `<!doctype html><meta charset="utf-8"><button>Cerca fixture</button>
     <script>
       function search() {
-        const request = ${JSON.stringify({ type: "LOOKUP_TECNOGARDEN", partNumber: query, protocolVersion: 1 })};
+        const request = ${JSON.stringify({ type: "LOOKUP_TECNOGARDEN", partNumber, protocolVersion: 1 })};
         request.requestId = crypto.randomUUID();
         window.reply = null;
         if (!window.chrome?.runtime?.sendMessage) {
@@ -45,6 +55,36 @@ function appFixture(automatic) {
 }
 
 function homeFixture(scenario) {
+  if (scenario.startsWith("direct-post")) {
+    return `<!doctype html><meta charset="utf-8"><a href="#account">Esci</a>
+      <form method="post" action="${catalogue}">
+        <input placeholder="Clicca qui per cercare un articolo ..." name="fulltextdata_29874">
+        ${scenario === "direct-post-conflict" ? '<input type="hidden" name="fulltextdata" value="' + wrongCode + '">' : ""}
+        <button type="submit">Cerca</button>
+      </form>`;
+  }
+  if (scenario.startsWith("direct-") || scenario === "unmatched-xhr") {
+    // The pilot reached a bare catalogue with no query in its header and no
+    // confirmed ExecuteFilter. Only individual product details identify a match.
+    return `<!doctype html><meta charset="utf-8"><a href="#account">Esci</a>
+      <form action="${catalogue}">
+        <input placeholder="Cerca prodotto">
+        <button type="submit">Cerca</button>
+      </form>
+      <script>
+        document.querySelector("form").onsubmit = async event => {
+          event.preventDefault();
+          if (document.querySelector("input").value !== "${lookupCode(scenario)}") return;
+          if (${scenario === "unmatched-xhr"}) {
+            await fetch("${filterPath}", {method: "POST", body: new URLSearchParams({_filters: "fulltextdata=different-code"})});
+          }
+          if (${scenario === "direct-same-document"}) {
+            history.pushState({}, "", "${catalogue}");
+            document.body.innerHTML = '<div class="ecCatalogComp-cells">${cards}</div>';
+          } else location.assign("${catalogue}");
+        };
+      </script>`;
+  }
   if (scenario === "form-redirect" || scenario === "unmatched-form") {
     return `<!doctype html><meta charset="utf-8">
       <a href="#account">Esci</a>
@@ -61,43 +101,67 @@ function homeFixture(scenario) {
       </script>`;
   }
   const isStale = scenario === "stale";
+  const delayed = scenario === "cold-load";
+  const welcome = scenario === "welcome" || scenario === "welcome-login";
   return `<!doctype html><meta charset="utf-8">
     <a href="#account">Esci</a>
+    ${delayed ? '<img src="/slow-image">' : ""}
+    ${welcome ? '<div class="popup"><button type="button" class="close">Chiudi</button></div>' : ""}
     <form action="${catalogue}">
       <input placeholder="Cerca prodotto">
       <button type="submit">Cerca</button>
     </form>
     <div class="ecCatalogComp-cells">${isStale ? cards : ""}</div>
     <script>
-      document.querySelector("form").addEventListener("submit", async event => {
-        event.preventDefault();
-        const code = document.querySelector("input").value;
-        const filter = new URLSearchParams({fulltextdata: code});
-        await fetch("${filterPath}", { method: "POST", body: new URLSearchParams({_filters: filter.toString(), _token: "synthetic-token"}) });
-        ${scenario === "results" ? 'location.assign("' + catalogue + '");' :
-          'history.pushState({}, "", "' + catalogue + '");'}
-        ${scenario === "empty" ? 'document.querySelector(".ecCatalogComp-cells").innerText = "Nessun Risultato per la ricerca indicata.";' : ""}
-      });
+      // A visible form can precede its filter handler, or be replaced as the welcome dialog closes.
+      if (${welcome}) document.querySelector(".close").onclick = () => {
+        document.querySelector(".popup").remove();
+        const form = document.querySelector("form");
+        form.replaceWith(form.cloneNode(true));
+        if (${scenario === "welcome-login"}) document.querySelector("a").innerText = "Accedi";
+      };
+      function installFilter() {
+        document.addEventListener("submit", async event => {
+          event.preventDefault();
+          const code = document.querySelector("input").value;
+          const filter = new URLSearchParams({fulltextdata: code});
+          await fetch("${filterPath}", { method: "POST", body: new URLSearchParams({_filters: filter.toString(), _token: "synthetic-token"}) });
+          ${scenario === "results" || delayed || welcome ? 'location.assign("' + catalogue + '");' :
+            'history.pushState({}, "", "' + catalogue + '");'}
+          ${scenario === "empty" ? 'document.querySelector(".ecCatalogComp-cells").innerText = "Nessun Risultato per la ricerca indicata.";' : ""}
+        });
+      }
+      if (${delayed}) window.addEventListener("load", installFilter);
+      else installFilter();
     </script>`;
 }
 
-function productFixture(netPrice) {
+function productFixture(netPrice, scenario, sku = netPrice ? "FIXTURE-1" : "FIXTURE-2") {
+  const unrelated = scenario === "direct-unrelated" || scenario === "direct-post-broad" ||
+    (scenario === "direct-mixed" && !netPrice);
+  const code = lookupCode(scenario);
+  const references = sku === "4216" ? sku : sku === "400410" ? "82004340" :
+    sku === code ? "OTHER" : unrelated ? code + "0" : code;
+  const title = sku === "4216" ? "Confezione 6 filtri " + (scenario === "direct-pack-suffix" ? bladeCode : packCode) :
+    sku === "400410" ? "Lunghezza 520 mm Twin Cut 102 oraria, Honda HF2213" :
+    netPrice ? "Confezione da 6 filtri" : "Solo listino";
   return `<!doctype html><meta charset="utf-8"><a href="#account">Esci</a>
     <main>
       <div>
-        <h1 class="titolo-scheda-prodotto">${netPrice ? "Confezione da 6 filtri" : "Solo listino"}</h1>
+        <h1 class="titolo-scheda-prodotto">${title}</h1>
         <div class="contenitore-prezzi">
           <div class="originalprice">18,00 €</div>
           ${netPrice ? '<div class="primarypriceproduct netprice">12,50 € + IVA</div>' : ""}
         </div>
-        <div class="fieldlabel">Codice Tecno Garden:</div><div>FIXTURE-${netPrice ? "1" : "2"}</div>
-        <div class="fieldlabel">Codici originali:</div><div>${query}</div>
+        <div class="fieldlabel">Codice Tecno Garden:</div><div>${sku}</div>
+        <div class="fieldlabel">Codici originali:</div><div>${references}</div>
         <div class="fieldlabel">Natura:</div><div>ADATTABILE</div>
         <div class="ecMexalAvailabilityComp"><button type="button">Verifica disponibilità</button></div>
       </div>
     </main>
     <script>
       document.querySelector(".ecMexalAvailabilityComp button").onclick = () => {
+        if (${unrelated || scenario === "direct-pack-suffix"}) fetch("/unexpected-stock");
         setTimeout(() => {
           document.querySelector(".ecMexalAvailabilityComp").innerText = "Disponibilità: 12";
         }, 80);
@@ -155,9 +219,12 @@ async function browserFixture(extensionPath, testCases, redirect) {
     // Every page is synthetic. Only the fixture host can resolve, to loopback.
     await context.route("**/*", route => {
       const { origin, pathname } = new URL(route.request().url());
-      if (origin === app) return html(route, appFixture(pathname === "/automatic"));
+      if (origin === app) return html(route, appFixture(pathname === "/automatic", lookupCode(scenario)));
       if (origin !== supplier) return route.abort();
       visited.push(pathname);
+      if (pathname === "/slow-image") {
+        return new Promise(resolve => setTimeout(resolve, 1200)).then(() => route.fulfill({ status: 204 }));
+      }
       if (pathname === "/") {
         if (scenario === "login") return html(route, '<input name="username">');
         if (scenario === "login-link") return html(route, '<a href="#">Accedi</a>' + homeFixture("empty"));
@@ -176,17 +243,39 @@ async function browserFixture(extensionPath, testCases, redirect) {
         filters++;
         const fields = new URLSearchParams(route.request().postData());
         assert.equal(new URLSearchParams(fields.get("_filters")).get("fulltextdata"),
-          scenario === "unmatched-form" ? "different-code" : query);
+          scenario === "unmatched-form" || scenario === "unmatched-xhr" ? "different-code" : query);
         if (scenario === "form-redirect" || scenario === "unmatched-form") {
           return route.fulfill({ status: 303, headers: { Location: catalogue + "/" } });
         }
         return route.fulfill({ status: 200, body: "{}" });
       }
       if (pathname === catalogue || pathname === catalogue + "/") {
+        if (scenario.startsWith("direct-post")) {
+          assert.equal(route.request().method(), "POST");
+          assert.equal(new URLSearchParams(route.request().postData()).get("fulltextdata_29874"), lookupCode(scenario));
+        }
+        if (scenario === "direct-post-empty") return html(route, "<main>Nessun Risultato per la ricerca indicata.</main>");
+        if (scenario.startsWith("direct-post") || scenario.startsWith("direct-pack")) {
+          const skus = scenario === "direct-post-broad" ? ["82004360", "82004370", "84013626"] :
+            scenario === "direct-post-blade" || scenario === "direct-post-conflict" ? ["400410"] :
+            scenario === "direct-pack-suffix" ? ["4216"] : catalogueCodes;
+          const products = skus.map(sku =>
+            '<div class="ecCatalogComp-cell"><a href="' + detailPath + sku + '">' + sku + '</a></div>').join("");
+          return html(route, '<input placeholder="Clicca qui per cercare un articolo ...">' +
+            '<div class="ecCatalogComp-cells">' + products + '</div>', scenario === "direct-post-error" ? 500 : 200);
+        }
+        if (scenario === "direct-empty") return html(route, "<main>Nessun Risultato per la ricerca indicata.</main>");
+        if (scenario === "direct-conflict") return html(route, catalogueHtml.replace(query, "different-code"));
+        if (scenario.startsWith("direct-") || scenario === "unmatched-xhr") {
+          return html(route, '<div class="ecCatalogComp-cells">' + cards + '</div>');
+        }
         return html(route, catalogueHtml);
       }
-      if (pathname === detailPath + "netto") return html(route, productFixture(true));
-      if (pathname === detailPath + "listino") return html(route, productFixture(false));
+      if ((scenario.startsWith("direct-post") || scenario.startsWith("direct-pack")) && pathname.startsWith(detailPath)) {
+        return html(route, productFixture(true, scenario, pathname.slice(detailPath.length)));
+      }
+      if (pathname === detailPath + "netto") return html(route, productFixture(true, scenario));
+      if (pathname === detailPath + "listino") return html(route, productFixture(false, scenario));
       return route.abort();
     });
 
@@ -206,7 +295,7 @@ async function browserFixture(extensionPath, testCases, redirect) {
         await workingTab.bringToFront();
       }
       const reply = await (await page.waitForFunction(() => window.reply, undefined, { timeout: 35_000 })).jsonValue();
-      assert.equal(reply.outcome?.status, expected, JSON.stringify(reply));
+      assert.equal(reply.outcome?.status, expected, mode + ": " + JSON.stringify(reply.outcome));
       assert.equal(reply.outcome.tabReleaseReason, releaseReason);
       assert.equal(reply.outcome.loginSignal, loginSignal);
       if (loginSignal || expected === "access_blocked") assert.equal(filters, filtersBefore);
@@ -221,18 +310,37 @@ async function browserFixture(extensionPath, testCases, redirect) {
         assert.ok(context.pages().every(open => pagesBefore.has(open)), "the owned lookup tab was cleaned up");
       }
       if (automatic) assert.equal(visited.length, visitsBefore, "permission failure makes no supplier request");
-      if (["results", "empty", "stale", "form-redirect", "unmatched-form", "delayed-session"].includes(mode)) assert.equal(filters, filtersBefore + 1);
-      if (mode === "results" || mode === "form-redirect") {
+      if (mode.startsWith("direct-")) {
+        assert.equal(filters, filtersBefore);
+        assert.equal(visited.slice(visitsBefore).filter(path => path === catalogue).length, mode === "direct-same-document" ? 0 : 1);
+        assert.ok(!visited.slice(visitsBefore).includes("/unexpected-stock"));
+      } else if (["collected", "no_matches", "search_unrecognized"].includes(expected) || mode === "unmatched-form") {
+        assert.equal(filters, filtersBefore + 1);
+      }
+      if (mode === "direct-post" || mode === "direct-pack") {
+        assert.equal(reply.outcome.candidateCount, 3);
+        assert.deepEqual(reply.outcome.products.map(product => product.supplierCode), catalogueCodes);
+        assert.equal(reply.outcome.products[2].references, "4216");
+        assert.ok(reply.outcome.products.every(product => product.customerPriceLabel === "12,50 € + IVA"));
+      } else if (mode === "direct-post-blade") {
+        assert.equal(reply.outcome.candidateCount, 1);
+        assert.deepEqual(reply.outcome.products.map(p => [p.supplierCode, p.references]), [["400410", "82004340"]]);
+      } else if (expected === "collected") {
         assert.equal(reply.outcome.candidateCount, 2);
         const [netto, listino] = reply.outcome.products;
         assert.equal(netto.customerPriceLabel, "12,50 € + IVA");
         assert.equal(netto.availabilityText, "Disponibilità: 12");
         assert.equal(netto.references, query);
-        assert.equal(listino.listPriceLabel, "18,00 €");
-        assert.equal(listino.customerPriceLabel, undefined);
+        if (mode === "direct-mixed") assert.equal(reply.outcome.products.length, 1);
+        else {
+          assert.equal(listino.listPriceLabel, "18,00 €");
+          assert.equal(listino.customerPriceLabel, undefined);
+        }
       } else {
         assert.deepEqual(reply.outcome.products, []);
-        assert.ok(!visited.slice(visitsBefore).some(path => path.startsWith(detailPath)));
+        assert.equal(visited.slice(visitsBefore).some(path => path.startsWith(detailPath)),
+          ["direct-unrelated", "direct-pack-suffix", "direct-post-broad"].includes(mode));
+        if (mode === "direct-post-broad") assert.equal(reply.outcome.candidateCount, 3);
       }
       assert.ok(!JSON.stringify(reply).includes("synthetic-token"));
       console.log(mode + ": " + expected);
@@ -261,7 +369,25 @@ try {
   redirect = await redirectFixture(configuredFixture);
   await browserFixture(configuredExtension, [
     ["no-gesture", "permission_denied"],
+    ["direct-pack", "collected"],
+    ["direct-pack-suffix", "search_unrecognized"],
+    ["direct-post-blade", "collected"],
+    ["direct-post-broad", "search_unrecognized"],
+    ["direct-post-empty", "no_matches"],
+    ["direct-post-conflict", "search_unrecognized"],
+    ["direct-post", "collected"],
+    ["direct-post-error", "search_unrecognized"],
+    ["direct-results", "collected"],
+    ["direct-mixed", "collected"],
+    ["direct-unrelated", "search_unrecognized"],
+    ["direct-empty", "search_unrecognized"],
+    ["direct-conflict", "search_unrecognized"],
+    ["direct-same-document", "search_unrecognized"],
+    ["unmatched-xhr", "search_unrecognized"],
     ["results", "collected"],
+    ["welcome", "collected"],
+    ["welcome-login", "login_required", undefined, "login_link"],
+    ["cold-load", "collected"],
     ["form-redirect", "collected"],
     ["unmatched-form", "tab_released", "unexpected_destination"],
     ["empty", "no_matches"],

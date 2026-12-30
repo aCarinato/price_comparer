@@ -12,9 +12,8 @@ export default function Home() {
       </header>
       <main className={styles.main}>
         <section className={styles.hero}>
-          <p className={styles.eyebrow}>Decisioni d’acquisto, senza giri inutili</p>
-          <h1>Tutte le offerte per il ricambio che stai cercando.</h1>
-          <p>Inserisci un codice produttore. Vedrai ogni corrispondenza trovata, con prezzo cliente, disponibilità e natura del prodotto senza confondere originali e alternative.</p>
+          <h1>Confronta prezzi e disponibilità dei ricambi</h1>
+          <p>Inserisci il codice produttore completo, compreso il suffisso. I risultati distinguono il codice articolo esatto, la compatibilità dichiarata dal fornitore e i suggerimenti da verificare.</p>
         </section>
         <SearchClient />
       </main>
