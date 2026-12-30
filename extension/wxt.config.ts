@@ -1,3 +1,4 @@
+import { buildAppOrigins } from "./scripts/origins.mjs";
 import { defineConfig } from "wxt";
 import {
   TECNO_GARDEN_EXTENSION_PERMISSIONS,
@@ -9,18 +10,21 @@ import { KRAMP_HOST_MATCH } from "../lib/suppliers/kramp-site";
 import extensionConfig from "../lib/extension/config.json";
 
 export default defineConfig({
+  vite: ({ mode }) => ({
+    define: { __RICAMBI_ORIGINS__: JSON.stringify(buildAppOrigins(mode, extensionConfig)) },
+  }),
   manifest: ({ browser, mode }) => ({
-    name: "Ricambi Chiari — Connessione locale",
+    name: mode === "hosted" ? "Ricambi Chiari — Beta" : "Ricambi Chiari — Connessione locale",
     description: "Connette in modo sicuro Ricambi Chiari al browser Chrome locale.",
-    permissions: browser === "chrome" && mode === "pilot" ? ["storage", "alarms"] : [],
+    permissions: browser === "chrome" && (mode === "pilot" || mode === "hosted") ? ["storage", "alarms"] : [],
     host_permissions: [],
     ...(browser === "chrome" ? { key: extensionConfig.publicKey } : {}),
-    ...(browser === "chrome" && mode === "pilot"
+    ...(browser === "chrome" && (mode === "pilot" || mode === "hosted")
       ? {
           optional_permissions: [...TECNO_GARDEN_EXTENSION_PERMISSIONS],
           optional_host_permissions: [TECNO_GARDEN_HOST_MATCH, GRANIT_HOST_MATCH, ERREZETA_HOST_MATCH, KRAMP_HOST_MATCH],
           externally_connectable: {
-            matches: extensionConfig.allowedAppOrigins.map((origin) => `${origin}/*`),
+            matches: buildAppOrigins(mode, extensionConfig).map((origin) => `${origin}/*`),
             accepts_tls_channel_id: false,
           },
         }

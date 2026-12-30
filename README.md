@@ -1,10 +1,30 @@
-# Ricambi chiari — prototipo locale
+# Ricambi Chiari
+
+## Pilot privato Viasanti · 0.9.0
+
+- [Distribuzione, verifiche e ripristino](docs/viasanti-pilot-deployment.md)
+- [Guida rapida per gli operatori](docs/viasanti-guida-rapida.md)
+
+Su Vercel seleziona **Import single project** per Next.js nella radice `./`. Imposta `NEXT_PUBLIC_APP_MODE=pilot` per Production e Preview e proteggi anche il dominio di produzione prima di consentire l’accesso. L’app **Beta** usa solo Chrome e propone **Finestra separata**. Il limite è di 10 codici.
+
+L’estensione va preparata sul Mac dopo aver verificato il dominio HTTPS stabile. Sostituisci il dominio di esempio con quello reale.
+
+```bash
+npm --prefix extension ci
+PILOT_APP_ORIGIN=https://example.vercel.app npm run extension:package:pilot
+```
+
+Distribuisci `dist/ricambi-chiari-extension-0.9.0.zip` solo dopo aver verificato l’origine stampata e completato le prove manuali. `PILOT_APP_ORIGIN` serve solo alla compilazione locale dell’estensione. Le build per localhost e per Viasanti hanno lo stesso ID e richiedono profili Chrome distinti.
+
+## Sviluppo locale
+
+Lascia `NEXT_PUBLIC_APP_MODE` non impostata per mantenere Playwright, Chrome Extension e Agente AI.
 
 Applicazione Next.js locale per cercare uno o più codici produttore su Tecno Garden, Errezeta Garden, Kramp e Granit e mostrare tutte le offerte pertinenti senza confondere originali, aftermarket, compatibilità e confezioni.
 
 ## Requisiti
 
-- Node.js 20.19+ oppure 22.13+ (il progetto può avviarsi con versioni leggermente precedenti, ma alcune dipendenze dichiarano questi minimi); i comandi dell'estensione richiedono Node.js 22.12+
+- Node.js 22.x aggiornato (da 22.13) per app ed estensione
 - npm
 - accessi rivenditore validi per i portali che si desidera interrogare
 - una chiave API OpenAI con accesso al modello scelto, solo per la modalità agente sperimentale
@@ -12,7 +32,7 @@ Applicazione Next.js locale per cercare uno o più codici produttore su Tecno Ga
 ## Prima installazione
 
 ```bash
-npm install
+npm ci
 npm run playwright:install
 ```
 
@@ -102,7 +122,7 @@ Scegliere il metodo e i fornitori, inserire il codice e premere **Cerca offerte*
 
 ### Estensione Chrome locale
 
-Il pilot **0.8.6** confronta i fornitori in parallelo anche per un solo codice. Scegli **Chrome Extension** e usa **Abilita** per concedere il permesso ai singoli siti. **Sito abilitato** indica solo il permesso Chrome. Le sessioni di Playwright restano separate.
+Il pilot **0.9.0** confronta i fornitori in parallelo anche per un solo codice. Scegli **Chrome Extension** e usa **Abilita** per concedere il permesso ai singoli siti. **Sito abilitato** indica solo il permesso Chrome. Le sessioni di Playwright restano separate.
 
 Quando scegli Chrome Extension o selezioni un fornitore abilitato, l’estensione controlla l’accesso in una scheda temporanea. La verifica apre la pagina iniziale del portale senza inviare codici prodotto. Dopo **Abilita**, premi **Verifica**. Durante il controllo compare **Verifica in corso…**.
 
@@ -120,7 +140,7 @@ La finestra separata usa lo stesso profilo. Lascia che l’estensione gestisca l
 
 **Batch Granit sperimentale.** Mantieni visibile la finestra separata senza ridurla a icona. Chrome seleziona una nuova scheda Granit per ciascun codice e torna alla scheda di avanzamento tra una ricerca e l’altra. Durante la prova la finestra separata è tornata in primo piano a ogni nuova ricerca, interrompendo il lavoro nella finestra principale. Gli altri fornitori lavorano in background.
 
-Il pilot **0.8.6** attende fino a 12 secondi dalla comparsa dei risultati Granit se mancano prezzi netti attesi o disponibilità. Le offerte **da richiedere** o **non più fornibile** possono essere senza prezzo. Il riepilogo indica quante ricerche completate hanno restituito risultati parziali. Apri il codice per vedere quante offerte Granit sono rimaste senza prezzo netto.
+Il pilot **0.9.0** attende fino a 12 secondi dalla comparsa dei risultati Granit se mancano prezzi netti attesi o disponibilità. Le offerte **da richiedere** o **non più fornibile** possono essere senza prezzo. Il riepilogo indica quante ricerche completate hanno restituito risultati parziali. Apri il codice per vedere quante offerte Granit sono rimaste senza prezzo netto.
 
 Se mancano tutti i prezzi attesi, la scheda Granit resta aperta. L’estensione sospende le ricerche Granit rimanenti se non può confermare la chiusura della scheda precedente o se la finestra è ridotta a icona o la scheda di avanzamento non è attiva. Controlla i prezzi nelle eventuali schede Granit rimaste aperte e chiudile. Usa **Riprendi ricerca** per avviare solo le ricerche sospese. Per aggiornare un risultato parziale già acquisito, salva i dati che ti servono e avvia una nuova ricerca. [Esiti delle prove e procedura di verifica](docs/chrome-extension-progress.md#granit-batch-pilot-084)
 
@@ -138,7 +158,7 @@ L'app Next.js e l'estensione hanno installazioni e build separate. Da una nuova 
 
 ```bash
 cd /Users/alessandrocarinato/Documents/Projects/price_comparer
-npm install
+npm ci
 npm --prefix extension ci
 npm run extension:check
 npm run extension:test
@@ -157,7 +177,7 @@ Installazione manuale in Chrome:
 2. Attivare **Modalità sviluppatore**.
 3. Fare clic su **Carica estensione non pacchettizzata** e scegliere la cartella `chrome-mv3-pilot` indicata sopra, non la cartella `extension/` e non `.output/chrome-mv3`.
 4. Verificare che Chrome mostri l'ID `iecaedgjnjaihdmjignbdnkkbkemnmkd`.
-5. In un terminale separato eseguire `npm run dev`, quindi aprire `http://127.0.0.1:3000` oppure `http://localhost:3000`. L'indicatore deve mostrare **Estensione connessa**, **Versione 0.8.6** e **Protocollo 1**.
+5. In un terminale separato eseguire `npm run dev`, quindi aprire `http://127.0.0.1:3000` oppure `http://localhost:3000`. L'indicatore deve mostrare **Estensione connessa**, **Versione 0.9.0** e **Protocollo 1**.
 
 L'ID è stabile grazie alla chiave pubblica di sviluppo in `lib/extension/config.json`. La build locale consente messaggi esterni soltanto da `http://localhost:3000` e `http://127.0.0.1:3000`, con porta verificata anche dal service worker. La build `npm run extension:build:production` esclude la connessione locale e i permessi fornitore.
 
@@ -188,7 +208,7 @@ Il manifest del pilot continua a dichiarare `webRequest` soltanto per Tecno Gard
 
 #### Confronto manuale Errezeta Garden per `35061504`
 
-1. Con il pilot `0.8.6`, accedere dal portale nel profilo Chrome dell'estensione. Cercare `35061504` sul sito e aprire i dettagli di ciascuna offerta. [Errezeta Garden](https://errezetagarden.com/)
+1. Con il pilot `0.9.0`, accedere dal portale nel profilo Chrome dell'estensione. Cercare `35061504` sul sito e aprire i dettagli di ciascuna offerta. [Errezeta Garden](https://errezetagarden.com/)
 2. Tornare all'app, lasciare solo `35061504` nel campo e selezionare **Chrome Extension** e solo **Errezeta Garden**. Premere **Abilita Errezeta Garden** se necessario e poi **Cerca offerte**. Lasciare la scheda di lavoro in background e verificare **Metodo: Chrome Extension** nel risultato.
 3. Eseguire la stessa ricerca con **Cerca offerte**, selezionando solo **Errezeta Garden** e **Playwright**. Verificare prima che la scheda mostri **Connesso** e che la sessione appartenga allo stesso account usato nel portale.
 4. Affiancare sito, Chrome e Playwright per codice articolo. Confrontare tutte le offerte e varianti, riferimenti, prezzo di listino, prezzo cliente, IVA, disponibilità e confezione. Annotare l'ora e gli eventuali scostamenti. Una quantità di confezione senza base prezzo dichiarata resta **base prezzo non verificata**.
@@ -197,7 +217,7 @@ Il riferimento storico del 29 ottobre 2026 è una sola offerta Playwright per `3
 
 #### Confronto manuale Kramp per `698369` e `35061504`
 
-1. Con il pilot `0.8.6`, accedere a Kramp dal portale nello stesso profilo Chrome dell'estensione. [Kramp Italia](https://www.kramp.com/shop-it/it)
+1. Con il pilot `0.9.0`, accedere a Kramp dal portale nello stesso profilo Chrome dell'estensione. [Kramp Italia](https://www.kramp.com/shop-it/it)
 2. Nell'app inserire `698369` e selezionare **Chrome Extension** e solo **Kramp**. Premere **Abilita Kramp** se necessario e poi **Cerca offerte**. Lasciare la scheda di lavoro in background. Verificare che **Metodo: Chrome Extension** compaia nel risultato.
 3. Eseguire `35061504` con lo stesso pulsante, poi ripetere `698369`. Controllare che il titolo e le schede corrispondano al codice della ricerca corrente. Per `35061504` confrontare il codice articolo e i riferimenti con tutti i suffissi. Le corrispondenze con riferimenti differenti devono restare **Corrispondenza da verificare**.
 4. Affiancare il portale e **Cerca offerte** con solo **Kramp**, **Playwright** e una sessione Playwright dello stesso account. Per ciascun codice articolo verificare **Lordo**, **Netto**, disponibilità, **Unità** e **Quantità per confezione**. Annotare l'ora e gli eventuali scostamenti. L'IVA e la base prezzo restano da verificare.

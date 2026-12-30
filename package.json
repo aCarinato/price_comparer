@@ -1,6 +1,6 @@
 {
   "name": "price_comparer",
-  "version": "0.1.0",
+  "version": "0.9.0",
   "private": true,
   "scripts": {
     "dev": "next dev --hostname 127.0.0.1",
@@ -14,11 +14,14 @@
     "login:granit": "node scripts/login-granit.mjs",
     "login:errezeta": "node scripts/login-errezeta.mjs",
     "test:kramp-login": "node scripts/test-kramp-login.mjs",
+    "test:pilot:offline": "node --import tsx scripts/test-pilot.mjs",
     "test:search:offline": "node --import tsx scripts/test-unified-search.mjs",
     "test:kramp:offline": "node --import tsx scripts/test-playwright-kramp.mjs",
     "playwright:install": "playwright install chromium",
     "extension:dev": "npm --prefix extension run dev",
     "extension:build": "npm --prefix extension run build",
+    "extension:build:pilot": "npm --prefix extension run build:pilot",
+    "extension:package:pilot": "npm --prefix extension run package:pilot",
     "extension:build:production": "npm --prefix extension run build:production",
     "extension:check": "npm --prefix extension run check",
     "extension:test": "node --import tsx --test tests/extension-*.test.ts",

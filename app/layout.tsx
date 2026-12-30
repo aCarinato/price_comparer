@@ -3,10 +3,10 @@ import "./globals.css";
 
 export const metadata: Metadata = {
   title: "Ricambi chiari · Confronto fornitori",
-  description: "Prototipo locale per confrontare offerte di ricambi da giardinaggio.",
+  description: "Confronta le offerte dei fornitori di ricambi da giardinaggio.",
 };
 
-export default function RootLayout({ children }: LayoutProps<"/">) {
+export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
     <html lang="it">
       <body>{children}</body>

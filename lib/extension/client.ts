@@ -3,6 +3,7 @@ import {
   EXTENSION_HANDSHAKE_TIMEOUT_MS,
 } from "./config";
 import { createPingRequest, isRecord, validatePingResponse } from "./protocol";
+import { pilotMode } from "../app-mode";
 import { isValidPartNumber } from "../search-input";
 import {
   TECNO_GARDEN_REPLY_TIMEOUT_MS,
@@ -214,6 +215,15 @@ export async function searchInChrome({ supplier, partNumber, version, comparison
   }
 }
 
+// A freshly loaded profile may register external messaging just after hydration.
+// Retry discovery only. Never replay a search or a permission request.
+export async function discoverChromeExtension() {
+  const first = await detectChromeExtension();
+  if (!pilotMode || first.status !== "unavailable") return first;
+  await new Promise(resolve => setTimeout(resolve, 400));
+  return detectChromeExtension();
+}
+
 export async function detectChromeExtension(options: {
   runtime?: ChromeExternalRuntime;
   requestId?: string;
@@ -234,7 +244,12 @@ export async function detectChromeExtension(options: {
   try {
     const response = await sendToChrome(runtime, request, timeoutMs, "L’estensione non ha risposto in tempo.");
     const validation = validatePingResponse(response, requestId);
-    if (validation.ok) return { status: "connected", extensionVersion: validation.extensionVersion };
+    if (validation.ok) {
+      if (pilotMode && !atLeastVersion(validation.extensionVersion, "0.9.0")) {
+        return { status: "incompatible", extensionVersion: validation.extensionVersion, message: "Aggiorna l’estensione Ricambi Chiari." };
+      }
+      return { status: "connected", extensionVersion: validation.extensionVersion };
+    }
     if (validation.reason === "incompatible") {
       return { status: "incompatible", extensionVersion: validation.extensionVersion, message: validation.message };
     }

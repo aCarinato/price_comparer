@@ -1,6 +1,8 @@
 "use client";
 
 import Image from "next/image";
+import { pilotMode } from "@/lib/app-mode";
+import { PilotDiagnostics } from "./pilot-diagnostics";
 import { FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import { atLeastVersion, batchLimit, COMPARISON_VERSION, GRANIT_BATCH_VERSION, LOCAL_SUPPLIERS, METHOD_IDS, METHODS, SUPPLIER_IDS, SUPPLIERS, UNIFIED_VERSION, WINDOW_VERSION, supplierAvailability, type ExecutionMethod } from "@/lib/providers/capabilities";
 import { getLocalSessions, updateLocalSession } from "@/lib/providers/local-sessions";
@@ -79,6 +81,7 @@ function OfferImage({ offer }: { offer: Offer }) {
       {offer.imageUrl && !failed ? (
         <Image
           src={offer.imageUrl}
+          referrerPolicy="no-referrer"
           alt={`Immagine prodotto ${offer.supplierArticleCode}`}
           fill
           sizes="(max-width: 720px) 100vw, 168px"
@@ -285,7 +288,8 @@ function PlaywrightResults({ job, response, partNumbers, suppliers, cancel, clea
 }
 
 export default function SearchClient() {
-  const [method, setMethod] = useState<ExecutionMethod>("deterministic");
+  const [chosenMethod, setMethod] = useState<ExecutionMethod>("deterministic");
+  const method = pilotMode ? "chrome_extension" : chosenMethod;
   const [partNumber, setPartNumber] = useState("");
   const [searchNumber, setSearchNumber] = useState(0);
   const [lastSearch, setLastSearch] = useState<{ method: ExecutionMethod; response: SearchResponse }>();
@@ -294,7 +298,7 @@ export default function SearchClient() {
   const [error, setError] = useState<string>();
   const [loading, setLoading] = useState(false);
   const [agentModel, setAgentModel] = useState<AgentModel>("gpt-6.1-terra");
-  const [selected, setSelected] = useState<ResultSupplierId[]>(LOCAL_SUPPLIERS);
+  const [selected, setSelected] = useState<ResultSupplierId[]>(pilotMode ? [] : LOCAL_SUPPLIERS);
   const [loginStates, setLoginStates] = useState<SupplierLoginState[]>([]);
   const [loginError, setLoginError] = useState<string>();
   const [loginRequest, setLoginRequest] = useState<SupplierId>();
@@ -304,7 +308,7 @@ export default function SearchClient() {
   const [enabling, setEnabling] = useState<ResultSupplierId>();
   const [progress, setProgress] = useState<{ supplier: ResultSupplierId; completed: DisplaySupplierLookupResult[] }>();
   const running = useRef<string | null>(null);
-  const [separateWindow, setSeparateWindow] = useState(false);
+  const [separateWindow, setSeparateWindow] = useState(pilotMode);
   const restoreForm = useCallback((batch: ChromeBatchView) => {
     setMethod("chrome_extension");
     setPartNumber(batch.partNumbers.join("\n"));
@@ -341,7 +345,7 @@ export default function SearchClient() {
   const batchId = batchJob?.id;
   const batchStatus = batchJob?.status;
   useEffect(() => {
-    if (!batchId || (batchStatus !== "running" && batchStatus !== "cancelling")) return;
+    if (pilotMode || !batchId || (batchStatus !== "running" && batchStatus !== "cancelling")) return;
     let stopped = false;
     let timer: number;
     const poll = async () => {
@@ -369,6 +373,7 @@ export default function SearchClient() {
   }, [batchId, batchStatus]);
 
   async function manageLogin(supplier: SupplierId, action: "POST" | "PUT" | "DELETE") {
+    if (pilotMode) return;
     setLoginError(undefined);
     setLoginRequest(supplier);
     try {
@@ -404,7 +409,7 @@ export default function SearchClient() {
   const issue = searchIssue(input);
   const restricted = SUPPLIER_IDS.filter(id => unified && chrome.sessions[id]?.status === "access_restricted");
   const hasRestriction = restricted.some(id => suppliers.includes(id));
-  const blocked = busy || chrome.checking || hasRestriction || (isChrome && chromeJob.disconnected) || loginActive || Boolean(issue) || Boolean(needsPermission);
+  const blocked = (pilotMode && !chrome.version) || busy || chrome.checking || hasRestriction || (isChrome && chromeJob.disconnected) || loginActive || Boolean(issue) || Boolean(needsPermission);
 
   async function enableSupplier(supplier: ResultSupplierId) {
     if (busy || chrome.checking || running.current) return;
@@ -413,7 +418,7 @@ export default function SearchClient() {
     try {
       if (!await chrome.enable(supplier)) setError(`Permesso non concesso per ${SUPPLIERS[supplier].name}. Riprova o deseleziona il fornitore.`);
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Verifica dei permessi non riuscita.");
+      setError(!pilotMode && caught instanceof Error ? caught.message : "Verifica dei permessi non riuscita. Riprova in Chrome.");
       chrome.refresh();
     } finally {
       setEnabling(undefined);
@@ -448,7 +453,7 @@ export default function SearchClient() {
         }
       }
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "La ricerca non è riuscita.");
+      setError(!pilotMode && caught instanceof Error ? caught.message : "Ricerca non avviata. Controlla l’estensione, i permessi e le ricerche già in corso.");
       if (isChrome) chrome.refresh();
     }
     running.current = null;
@@ -469,14 +474,19 @@ export default function SearchClient() {
 
   return (
     <>
-      <ExtensionConnectionIndicator connection={chrome.connection} refresh={chrome.refresh} disabled={busy || chrome.checking} />
+      <ExtensionConnectionIndicator connection={chrome.connection} disconnected={chromeJob.disconnected} refresh={chrome.refresh} disabled={busy || chrome.checking} />
+      {pilotMode && <PilotDiagnostics
+        batch={chromeJob.batch} recovered={chromeJob.recovered} disconnected={chromeJob.disconnected}
+        connection={chrome.connection} suppliers={selected} codeCount={partNumbers.length}
+        separate={separateWindow} permissions={chrome.permissions} sessions={chrome.sessions}
+        problem={Boolean(error || chromeJob.error)} />}
       <section className={styles.searchPanel} aria-labelledby="search-title">
         <div className={styles.panelHeader}>
           <div><p className={styles.eyebrow}>Confronto fornitori</p><h2 id="search-title">Cerca ricambi</h2></div>
-          <span className={styles.localPill}>Solo locale</span>
+          {!pilotMode && <span className={styles.localPill}>Solo locale</span>}
         </div>
         <form onSubmit={handleSubmit} className={styles.form}>
-          <fieldset>
+          {!pilotMode && <fieldset>
             <legend>Metodo di ricerca</legend>
             <div className={styles.methodGrid}>
               {METHOD_IDS.map(id => (
@@ -497,7 +507,7 @@ export default function SearchClient() {
                 </label>
               ))}
             </div>
-          </fieldset>
+          </fieldset>}
           {method === "agent" && (
             <div className={styles.agentOptions}>
               <label htmlFor="agent-model">Modello</label>
@@ -520,7 +530,7 @@ export default function SearchClient() {
                 const permission = chrome.permissions[id];
                 const showSession = unified && permission && suppliers.includes(id);
                 const session = chrome.sessions[id]?.status;
-                const hint = unavailable || (isChrome
+                const hint = isChrome && chrome.connection.status === "checking" ? "Verifica in corso…" : unavailable || (isChrome
                   ? !canEnableSites ? "Permesso richiesto all’avvio"
                     : permission === undefined ? "Verifica permesso…" : permission ? "Sito abilitato" : "Permesso richiesto"
                   : "Non selezionato");
@@ -533,7 +543,7 @@ export default function SearchClient() {
                         <strong>{supplier.name}</strong>
                         {showSession ? <SessionBadge {...chrome.sessions[id]} />
                           : showLocal ? <SessionBadge {...localSessionBadge(local)} /> : <small>{hint}</small>}
-                        {isChrome && supplier.foreground && <small>{granitBatchAvailable
+                        {isChrome && supplier.foreground && (!pilotMode || unified) && <small>{granitBatchAvailable
                           ? "Più codici in finestra separata" : "In primo piano · solo un codice"}</small>}
                       </span>
                     </label>
@@ -568,12 +578,13 @@ export default function SearchClient() {
               (!state.configured || state.validity === "expired" || state.validity === "unknown")) && (
               <p className={styles.accessIntro}>Inserisci le credenziali solo nel portale del fornitore. Playwright verifica e salva l’accesso automaticamente.</p>
             )}
-            {isChrome && (
+            {isChrome && (!pilotMode || unified) && (
               <div className={styles.accessIntro}>
                 {unified ? <>
                   {!busy && suppliers.some(id => chrome.permissions[id] && chrome.sessions[id]?.status === "login_required") && (
                     <p>Dopo l’accesso premi «Ricontrolla» sul fornitore indicato come «Non connesso».</p>
                   )}
+                  {pilotMode && <p>Seleziona i fornitori, abilita i siti richiesti e premi «Verifica» per controllare gli accessi.</p>}
                   <p>Lascia aperta la scheda dell’app e non selezionare le schede di lavoro in background.</p>
                   {hasRestriction && <p role="alert">Accesso bloccato. Controlla il portale prima di verificare di nuovo o deseleziona il fornitore.</p>}
                   {chromeJob.batch && !busy && <p>Una nuova ricerca Chrome sostituirà i risultati precedenti.</p>}
@@ -583,15 +594,15 @@ export default function SearchClient() {
                 {needsPermission && <p>Abilita i siti selezionati o deseleziona quelli che vuoi escludere.</p>}
                 {partNumbers.length <= 1 && suppliers.some(id => SUPPLIERS[id].foreground) && (
                   <p><strong>Lascia Granit in primo piano</strong> fino al termine della ricerca.
-                    {unified && separateWindow && " Non ridurre a icona la finestra separata (sperimentale)."}
+                    {unified && separateWindow && " Non ridurre a icona la finestra separata."}
                     {" "}Se mancano tutti i prezzi, la scheda resta aperta.</p>
                 )}
               </div>
             )}
           </fieldset>
-          {isChrome && (unified || partNumbers.length > 1) && (
+          {isChrome && (unified || (!pilotMode && partNumbers.length > 1)) && (
             <fieldset className={styles.executionMode} disabled={busy}>
-              <legend>Finestra di ricerca · test</legend>
+              <legend>Finestra di ricerca{!pilotMode && " · test"}</legend>
               <label>
                 <input type="radio" name="execution" checked={!separateWindow} onChange={() => setSeparateWindow(false)} />
                 Finestra attuale
@@ -604,11 +615,11 @@ export default function SearchClient() {
               <p>{!chrome.version || !atLeastVersion(chrome.version, WINDOW_VERSION)
                 ? `La finestra separata richiede l’estensione ${WINDOW_VERSION} o successiva.`
                 : separateWindow
-                  ? "Se chiudi la finestra separata o ricarichi la scheda di avanzamento interrompi la ricerca."
+                  ? "Lascia aperta la finestra separata fino alla fine della ricerca. Non ricaricare la scheda di avanzamento."
                   : granitBatch ? "Con Granit e più codici scegli «Finestra separata»."
                     : "Le schede dei fornitori si aprono qui in background, tranne Granit."}</p>
               {granitBatch && separateWindow && (
-                <p><strong>Batch Granit sperimentale.</strong> Lascia la finestra separata visibile.
+                <p><strong>{pilotMode ? "Granit può passare in primo piano." : "Batch Granit sperimentale."}</strong> Lascia la finestra separata visibile.
                   Chrome seleziona la scheda Granit per ogni codice. Non cambiare scheda in quella finestra.</p>
               )}
             </fieldset>
@@ -617,7 +628,7 @@ export default function SearchClient() {
           <div className={styles.searchRow}>
             <textarea
               id="part-number"
-              name="partNumber"
+              name={pilotMode ? undefined : "partNumber"}
               value={partNumber}
               onChange={event => {
                 setPartNumber(event.target.value);
@@ -637,7 +648,7 @@ export default function SearchClient() {
             </button>
           </div>
           <p className={styles.inputHint} id="search-hint" role="status">
-            {partNumbers.length > 0 && issue ? issue : METHODS[method].batch
+            {partNumbers.length > 0 && issue && !(isChrome && chrome.connection.status === "checking") ? issue : METHODS[method].batch
               ? `Un codice per riga, massimo ${batchLimit(method, chrome.version, suppliers)}. I duplicati identici vengono cercati una sola volta.`
               : "Un solo codice. Per la ricerca multipla seleziona Playwright."}
           </p>

@@ -1,4 +1,5 @@
 import SearchClient from "./search-client";
+import { pilotMode } from "@/lib/app-mode";
 import styles from "./page.module.css";
 
 export default function Home() {
@@ -7,7 +8,7 @@ export default function Home() {
       <header className={styles.siteHeader}>
         <div className={styles.brandMark} aria-hidden="true">R</div>
         <div><strong>Ricambi chiari</strong><span>Confronto fornitori</span></div>
-        <span className={styles.phase}>Prototipo · Fase 6</span>
+        <span className={styles.phase}>{pilotMode ? "Beta" : "Prototipo · Fase 6"}</span>
       </header>
       <main className={styles.main}>
         <section className={styles.hero}>

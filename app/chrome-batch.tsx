@@ -1,6 +1,7 @@
 import { useEffect, useState, type ReactNode } from "react";
+import { pilotMode } from "@/lib/app-mode";
 import { batchCounts, retryableLogins, RUN_LIMIT_MS, unfinished, type ChromeBatchView } from "@/lib/extension/batch-protocol";
-import { BatchUnavailableError, chromeBatch, detectChromeExtension } from "@/lib/extension/client";
+import { BatchUnavailableError, chromeBatch, discoverChromeExtension } from "@/lib/extension/client";
 import { isRequestId } from "@/lib/extension/protocol";
 import { atLeastVersion, LOGIN_RETRY_VERSION, SUPPLIERS } from "@/lib/providers/capabilities";
 import { SearchResults } from "./search-results";
@@ -29,6 +30,7 @@ export function useChromeBatch(restoreForm: (batch: ChromeBatchView) => void, ob
   const revision = batch?.revision;
   const [reconnect, setReconnect] = useState(0);
   const [disconnected, setDisconnected] = useState(false);
+  const [recovered, setRecovered] = useState(false);
   const active = Boolean(batch?.tasks.some(unfinished));
 
   useEffect(() => {
@@ -41,7 +43,7 @@ export function useChromeBatch(restoreForm: (batch: ChromeBatchView) => void, ob
         setError(undefined);
         return;
       }
-      const extension = await detectChromeExtension();
+      const extension = await discoverChromeExtension();
       if (extension.status !== "connected") throw new Error("Estensione non disponibile. Ricarica la pagina per ritrovare il batch.");
       const restored = await chromeBatch({ type: "GET_BATCH_STATUS", batchId: id }, extension.extensionVersion);
       if (stopped) return;
@@ -49,6 +51,7 @@ export function useChromeBatch(restoreForm: (batch: ChromeBatchView) => void, ob
       setDisconnected(false);
       observe(restored);
       setBatch(restored);
+      setRecovered(true);
       setVersion(extension.extensionVersion);
       restoreForm(restored);
     }
@@ -59,7 +62,8 @@ export function useChromeBatch(restoreForm: (batch: ChromeBatchView) => void, ob
         setBatch(undefined);
         setDisconnected(false);
       } else setDisconnected(true);
-      setError(caught instanceof Error ? caught.message : "Impossibile recuperare il batch.");
+      setError(caught instanceof BatchUnavailableError || (!pilotMode && caught instanceof Error)
+        ? caught.message : "Impossibile recuperare la ricerca. Controlla l’estensione e riprova.");
     }).finally(() => { if (!stopped) setRestoring(false); });
     return () => { stopped = true; };
   }, [restoreForm, reconnect, observe]);
@@ -84,8 +88,8 @@ export function useChromeBatch(restoreForm: (batch: ChromeBatchView) => void, ob
         }
       } catch (caught) {
         if (stopped) return;
-        setError(caught instanceof Error ? caught.message : "Stato del batch non disponibile.");
         if (caught instanceof BatchUnavailableError) {
+          setError(caught.message);
           remember();
           setBatch(undefined);
           return;
@@ -106,6 +110,7 @@ export function useChromeBatch(restoreForm: (batch: ChromeBatchView) => void, ob
   }, [active, batchId, changing, version, revision, disconnected, observe]);
 
   function follow(next: ChromeBatchView, extensionVersion: string) {
+    if (next.batchId !== batchId) setRecovered(false);
     remember(next.batchId);
     observe(next);
     setDisconnected(false);
@@ -121,6 +126,7 @@ export function useChromeBatch(restoreForm: (batch: ChromeBatchView) => void, ob
       if (recovery) {
         const next = await chromeBatch({ ...recovery, batchId, revision: revision! }, version);
         follow(next, version);
+        setRecovered(true);
         if (recovery.type === "RESUME_BATCH") restoreForm(next);
       } else if (active) {
         follow(await chromeBatch({ type: "CANCEL_BATCH", batchId }, version), version);
@@ -135,7 +141,8 @@ export function useChromeBatch(restoreForm: (batch: ChromeBatchView) => void, ob
         remember();
         setBatch(undefined);
       }
-      setError(caught instanceof Error ? caught.message : "Operazione non riuscita.");
+      setError(caught instanceof BatchUnavailableError || (!pilotMode && caught instanceof Error)
+        ? caught.message : "Operazione non riuscita. Controlla la connessione e i permessi prima di riprovare.");
     } finally {
       setChanging(false);
     }
@@ -146,7 +153,7 @@ export function useChromeBatch(restoreForm: (batch: ChromeBatchView) => void, ob
     setReconnect(n => n + 1);
   }
 
-  return { batch, version, active: active && !disconnected, disconnected, changing, restoring, follow, change, error, retry };
+  return { batch, version, recovered, active: active && !disconnected, disconnected, changing, restoring, follow, change, error, retry };
 }
 
 function LoginRetry({ supplier, query, changing, retry }: {

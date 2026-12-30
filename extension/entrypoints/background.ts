@@ -60,7 +60,7 @@ const permissionsFor = {
 };
 
 export default defineBackground(() => {
-  if (import.meta.env.MODE !== "pilot") return;
+  if (import.meta.env.MODE !== "pilot" && import.meta.env.MODE !== "hosted") return;
   const { scheduler: batches, onOwnerPoll } = createBatchScheduler();
   const recentRequests = new Set<string>();
   const checking = new Set<ResultSupplierId>();

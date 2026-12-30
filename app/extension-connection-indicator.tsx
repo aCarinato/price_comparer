@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useState } from "react";
+import { pilotMode } from "@/lib/app-mode";
 import type { ChromeBatchView } from "@/lib/extension/batch-protocol";
 import type { SessionStatus } from "@/lib/extension/access-protocol";
-import { checkChromeSession, chromeAccess, detectChromeExtension, type ExtensionConnectionResult } from "@/lib/extension/client";
+import { checkChromeSession, chromeAccess, discoverChromeExtension, type ExtensionConnectionResult } from "@/lib/extension/client";
 import { EXTENSION_PROTOCOL_VERSION } from "@/lib/extension/config";
 import { atLeastVersion, COMPARISON_VERSION, SUPPLIER_IDS, UNIFIED_VERSION } from "@/lib/providers/capabilities";
 import type { ResultSupplierId } from "@/lib/suppliers/types";
@@ -55,7 +56,7 @@ export function useChromeAccess() {
 
   useEffect(() => {
     let stopped = false;
-    void detectChromeExtension().then(async result => {
+    void discoverChromeExtension().then(async result => {
       if (stopped) return;
       if (result.status === "connected" && atLeastVersion(result.extensionVersion, COMPARISON_VERSION)) {
         // Read local grants before the method click. This never visits a supplier.
@@ -109,8 +110,8 @@ export function useChromeAccess() {
   return { connection, version, permissions, refresh, enable, sessions, verify, checking, observe };
 }
 
-export default function ExtensionConnectionIndicator({ connection, refresh, disabled }: {
-  connection: ConnectionState; refresh: () => void; disabled: boolean;
+export default function ExtensionConnectionIndicator({ connection, refresh, disabled, disconnected }: {
+  connection: ConnectionState; refresh: () => void; disabled: boolean; disconnected: boolean;
 }) {
   const label = connection.status === "connected"
     ? "Estensione connessa"
@@ -127,19 +128,26 @@ export default function ExtensionConnectionIndicator({ connection, refresh, disa
       : connection.status === "checking"
         ? "Controllo locale in corso."
         : `${connection.message} Carica il pilot da chrome://extensions/ e ricarica la pagina. Playwright e Agente AI restano disponibili.`;
+  const interrupted = pilotMode && disconnected && connection.status === "connected";
+  const guidance = interrupted ? "Torna alla ricerca e premi «Riconnetti ricerca» in questa scheda."
+    : pilotMode && connection.status === "unavailable"
+      ? "Apri Chrome con il profilo di lavoro. In Gestisci estensioni attiva Ricambi Chiari. Se manca, chiedi al referente di installarla e ricarica la pagina."
+      : pilotMode && connection.status === "incompatible"
+        ? "Chiedi al referente di aggiornare l’estensione Ricambi Chiari, poi ricarica la pagina."
+        : detail;
 
   return (
     <section
-      className={`${styles.extensionConnection} ${styles[`extensionConnection_${connection.status}`]}`}
+      className={`${styles.extensionConnection} ${styles[`extensionConnection_${interrupted ? "unavailable" : connection.status}`]}`}
       aria-live="polite"
       aria-label="Stato connessione estensione Chrome"
     >
       <span className={styles.extensionConnectionDot} aria-hidden="true" />
       <div>
-        <strong>{label}</strong>
-        <span>{detail}</span>
+        <strong>{interrupted ? "Connessione alla ricerca interrotta" : label}</strong>
+        <span>{guidance}</span>
       </div>
-      {connection.status === "connected" && (
+      {!pilotMode && connection.status === "connected" && (
         <span className={styles.extensionProtocol}>Protocollo {EXTENSION_PROTOCOL_VERSION}</span>
       )}
       <button type="button" onClick={refresh} disabled={disabled || connection.status === "checking"}>

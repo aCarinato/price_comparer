@@ -129,7 +129,9 @@ function validateSenderOrigin(sender: ExternalMessageSender): string | undefined
   if (typeof sender.url !== "string") return undefined;
 
   try {
-    const origin = new URL(sender.url).origin;
+    const url = new URL(sender.url);
+    if (url.username || url.password || !["http:", "https:"].includes(url.protocol)) return undefined;
+    const origin = url.origin;
     if (!ALLOWED_ORIGINS.has(origin)) return undefined;
     if (sender.origin !== undefined && sender.origin !== origin) return undefined;
     return origin;

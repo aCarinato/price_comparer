@@ -205,3 +205,9 @@
 .executionMode label { display: inline-flex; gap: 7px; align-items: center; margin: 0 22px 6px 0; font-size: 14px; cursor: pointer; }
 .executionMode input { accent-color: #216642; }
 .executionMode p { color: #626e66; font-size: 13px; line-height: 1.55; }
+
+.diagnostics { margin: -6px 0 18px; color: #536058; font-size: 13px; }
+.diagnostics button { background: transparent; padding: 4px 0; border: 0; color: #205639; cursor: pointer; font: inherit; text-decoration: underline; }
+.diagnostics span { margin-left: 10px; }
+.diagnostics label, .diagnostics textarea { display: block; margin-top: 8px; }
+.diagnostics textarea { width: 100%; padding: 12px; border: 1px solid #bdc8bf; border-radius: 8px; font: inherit; line-height: 1.5; }

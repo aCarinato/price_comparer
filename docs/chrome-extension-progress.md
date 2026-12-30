@@ -992,3 +992,44 @@ All 112 project tests, type checks, lint, the app build and both extension build
 **Desktop retest passed on 2026-12-29.** The operator confirmed that Granit prices appeared again in the live Chrome **Finestra separata** batch after the 0.8.6 fix. This resolves the reported missing prices for the retested batch.
 
 If the issue recurs, compare the prices and stock for `33270302` and `715698369` in the retained Granit tab with the app results for `698369`. Check the extension's **[Granit] Dati commerciali** diagnostic for visibility and label markers.
+
+## Step 10 — Viasanti private pilot 0.9.0, 2026-12-30
+
+**Implementation verified offline. Customer release pending.** Follow the [deployment and rollback guide](viasanti-pilot-deployment.md) and [Italian employee guide](viasanti-guida-rapida.md). The 0.8.6 desktop confirmation above predates this release. No new live searches, GitHub push, Vercel deployment or customer installation took place.
+
+### Decisions and review
+
+- One Next.js project at the repository root. WXT remains a separate local build in the same repository. The root TypeScript, lint and build paths work without generated Next types, WXT, extension dependencies or output. The layout now types its children directly. A standard import suffices without Services or extra Vercel config.
+- The explicit pilot build forces Chrome in the initial render, hydrated UI and restored searches. A new profile starts with no suppliers selected and **Finestra separata** selected. The ten-code limit, four supplier adapters, foreground behaviour, permission prompts, account checks and recovery constraints remain in place. Local development retains all three methods.
+- Reviewed all three App Router endpoints. No server actions were found. Local handlers moved unchanged to adjacent modules. Each operation runs behind a build-time gate and a Vercel runtime check. The original loopback and same-origin checks still apply locally. An initial helper-only gate left Playwright in the route traces. Placing the literal build condition alongside lazy imports removed both Playwright and OpenAI from all three pilot traces.
+- The hosted worker and manifest use the same validated HTTPS origin. The local and restrictive targets remain separate. The key, extension ID, protocol 1 and supplier permissions are unchanged. Sender validation also rejects credential-bearing and non-HTTP(S) URLs. The app and extension have independent release versions of 0.9.0.
+- The pilot uses direct supplier images with referrer suppression and no hosted image optimisation. Product codes stay out of app form URLs. No local API polling in pilot mode. Session storage and expiry are unchanged. The diagnostics action formats an allowlist locally and counts partial outcomes separately. No automatic reporting.
+- Reviewed the current tracked tree for local profiles, session files, private environment files, credentials, generated builds, traces and archives. No such tracked artefacts surfaced. The environment example is intentional. This review covered the current checkout, without a historical Git audit.
+
+### Automated verification
+
+| Check | Result |
+| --- | --- |
+| Clean root install | The initial npm 10 install rejected missing optional peer entries. Regenerated the root lock and refreshed compatible transitive dependencies. npm 10.9 lock verification and a clean npm 11.6.2 install passed. The root audit reported zero findings on the final install. |
+| Root typecheck, lint, unit tests | Passed in isolation before Next type generation. 117 tests passed with no skips. |
+| Local and hosted builds | Both passed. Also tested a clean root-only build with `VERCEL=1 VERCEL_ENV=production NEXT_PUBLIC_APP_MODE=pilot` and an empty browser path. No supplier profiles, credentials, OpenAI key, WXT output or nested install required. |
+| Configuration failures | Missing Vercel mode, an invalid hosted mode, and invalid or missing extension origins were rejected as intended. |
+| Pilot server | All ten GET/HEAD, POST, PUT and DELETE combinations listed in the guide returned empty 404s over loopback. Hosted route traces passed the dependency check. |
+| Extension | Typecheck, localhost, restrictive production and hosted builds passed. A separate clean extension-only install, check and package passed. The verified six-file ZIP had a root manifest. Test origin `https://viasanti-fixture.example` is for offline use only. The retained test ZIP is prefixed `TEST-ONLY-` to avoid accidental distribution. |
+| Chromium hosted fixture | The extracted ZIP completed the actual handshake on the intercepted HTTPS origin. Both local origins, a lookalike, subdomain and different port were refused. Fresh profile, old version, simulated disconnect/reload, permission gating, ten-code limit, Granit window mode, no unexpected app requests, clipboard copy and manual fallback passed. |
+| Offline regression | All four supplier browser suites, Playwright Kramp and all 41 checks in unified search passed. Coverage includes single and multi-code results, mixed status, delayed and missing prices, login checks and targeted retry, cancellation, progress after refresh, worker loss, ownership and recovery. |
+| Extension dependency audit | npm reported four high findings on one development chain through WXT, linkedom, htmlparser2 and domutils. No npm fix was available. Review upstream before packaging, use trusted inputs only and retest after any upgrade. No forced override was applied. |
+
+The build machine used Node 22.12.0. An ESLint dependency warned it needs at least 22.13 on the Node 22 line. Use a current 22.x patch. ESLint 9 also printed a support warning. Actual Vercel protection and routing, live portal accuracy, Windows/macOS installation and customer Chrome policies still need the documented manual checks.
+
+### Files changed or created
+
+| Area | Files |
+| --- | --- |
+| Build and shared configuration | `.gitignore`, `package.json`, `package-lock.json`, `next.config.ts`, `lib/app-mode.ts` |
+| API guards and preserved local handlers | `app/api/local-only.ts`, `app/api/auth-sessions/route.ts`, `app/api/auth-sessions/local.ts`, `app/api/batch-search/route.ts`, `app/api/batch-search/local.ts`, `app/api/search/route.ts`, `app/api/search/local.ts` |
+| App interface | `app/layout.tsx`, `app/page.tsx`, `app/page.module.css`, `app/search-client.tsx`, `app/chrome-batch.tsx`, `app/extension-connection-indicator.tsx`, `app/pilot-diagnostics.tsx` |
+| Messaging and diagnostics | `lib/extension/client.ts`, `lib/extension/config.ts`, `lib/extension/protocol.ts`, `lib/extension/diagnostics.ts` |
+| Extension | `extension/package.json`, `extension/package-lock.json`, `extension/wxt.config.ts`, `extension/entrypoints/background.ts`, `extension/scripts/origins.mjs`, `extension/scripts/origins.d.mts`, `extension/scripts/verify-build.mjs`, `extension/scripts/package-pilot.mjs` |
+| Tests | `tests/pilot.test.ts`, `scripts/test-pilot.mjs`, `scripts/check-pilot-routes.mjs` |
+| Documentation | `README.md`, `docs/chrome-extension-progress.md`, `docs/viasanti-pilot-deployment.md`, `docs/viasanti-guida-rapida.md` |
