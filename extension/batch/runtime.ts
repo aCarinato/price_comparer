@@ -20,7 +20,7 @@ const BLOCKED = "batchWriteFailed";
 const MAX_STARTS = 4096;
 const permissions = { granit: granitPermissions, tecnogarden: tecnoGardenPermissions, errezeta: errezetaPermissions, kramp: krampPermissions };
 
-async function lookup(task: BatchTask, windowId: number, signal: AbortSignal, openerTabId: number) {
+async function lookup(task: BatchTask, windowId: number, signal: AbortSignal, openerTabId: number, multipleCodes: boolean) {
   const { query, supplier } = task;
   const id = taskRequestId(task);
   const version = browser.runtime.getManifest().version;
@@ -34,7 +34,7 @@ async function lookup(task: BatchTask, windowId: number, signal: AbortSignal, op
       return errezetaLookupReply(id, version, granted ? await collectErrezeta(query, windowId, signal) : denied);
     case "granit":
       return granitLookupReply(id, version, granted ? await collectGranit(query, {
-        windowId, openerTabId, foreground: true, cancellation: signal,
+        windowId, openerTabId, foreground: true, cancellation: signal, multipleCodes,
       }) : denied);
     case "kramp":
       return krampLookupReply(id, version, granted ? await collectKramp(query, windowId, signal) : denied);

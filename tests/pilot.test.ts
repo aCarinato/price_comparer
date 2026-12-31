@@ -69,7 +69,7 @@ test("diagnostics count each task once and exclude search, session, offer and br
   }));
   batch.tasks[0].result = result;
   const report = diagnosticReport({ ...input, recovered: true, batch }, "Macintosh secret-name Chrome/141.0.9876.123", 99999);
-  assert.ok(report.includes("App 0.9.1 · Estensione 0.9.0 · Protocollo app 1"));
+  assert.ok(report.includes("App 0.10.0 · Estensione 0.9.0 · Protocollo app 1"));
   assert.match(report, /Chrome 141 · macOS/);
   assert.match(report, /Finestra separata/);
   assert.match(report, /Codici 3 · Fornitori 2 · Ricerche 6/);

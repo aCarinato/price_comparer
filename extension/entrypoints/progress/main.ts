@@ -50,7 +50,8 @@ async function refresh() {
     const done = counts.total - counts.pending - counts.running - counts.suspended;
     const labels = [`${done} di ${counts.total} concluse`];
     if (counts.running) labels.push("In corso");
-    else if (counts.pending) labels.push("In attesa");
+    else if (counts.pending) labels.push(name === "Granit" && done > 0
+      ? "La ricerca prosegue automaticamente" : "In attesa");
     if (counts.failed) labels.push(`Errori ${counts.failed}`);
     if (counts.intervention) labels.push(`Da verificare ${counts.intervention}`);
     if (counts.interrupted) labels.push(`Interrotte ${counts.interrupted}`);

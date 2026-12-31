@@ -69,7 +69,7 @@ async function fixture(extension) {
   const requests = { tecnogarden: [], errezeta: [], kramp: [] };
   const batchFixture = ["batch", "window", "large", "login", "single", "granit-batch"].includes(extension);
   const granitVisits = [];
-  let omitGranitPrices = false;
+  const omitGranitPrices = new Set();
   let slowGranitCode;
   let signedOut = extension === "login" || extension === "single";
   let holdKramp = false;
@@ -273,7 +273,7 @@ async function fixture(extension) {
             return html(route, account + `<main>
               <h1>Risultati per „${code}“ <span>(1 risultati)</span></h1>
               <article><h2>Filtro di prova</h2><p>Codice: GR-123</p><p>Rif. orig.: ${code}</p>
-              ${omitGranitPrices ? "" : `<div>${14 + codes.indexOf(code)},50 € Lordo</div><div>${10 + codes.indexOf(code)},25 € Netto</div>`}
+              ${omitGranitPrices.has(code) ? "" : `<div>${14 + codes.indexOf(code)},50 € Lordo</div><div>${10 + codes.indexOf(code)},25 € Netto</div>`}
               <div>UP: Conf.,Unità di vendita: 6</div><div>IVA e trasporto esclusi</div>
               <div>fornibile da subito - a magazzino</div></article></main>`);
           }
@@ -353,8 +353,8 @@ async function fixture(extension) {
       console.log("PASS inline Playwright login, recheck, cancellation and connected badges");
       await submit.click();
       await text("3 di 6 ricerche concluse");
-      const firstRow = page.locator(`details[data-code="${query}"]`);
-      await firstRow.locator(":scope > summary").press("Enter");
+      const firstRow = page.locator(`tbody[data-code="${query}"]`);
+      await firstRow.locator("[data-toggle]").press("Enter");
       await firstRow.locator("details[data-offer]").waitFor();
       await page.getByRole("button", { name: "Annulla batch" }).click();
       await text("Batch Playwright annullato");
@@ -365,12 +365,12 @@ async function fixture(extension) {
       assert.deepEqual(job.partNumbers, [query, "35061504"]);
       await input.fill(query);
       await method("agent").check();
-      assert.equal(await page.locator("details[data-code]").count(), 0);
+      assert.equal(await page.locator("tbody[data-code]").count(), 0);
       await submit.evaluate(button => {
         button.form.requestSubmit();
         button.form.requestSubmit();
       });
-      await text("Nessun risultato");
+      await text("Totale · Nessun risultato");
       assert.deepEqual(searches, [{ method: "agent", agentModel: "gpt-6-astra", suppliers: parts.slice(0, 2), partNumber: query }]);
       await method("deterministic").check();
       await supplier("Errezeta").uncheck();
@@ -378,22 +378,22 @@ async function fixture(extension) {
       await text("Ricerca Playwright terminata");
       await text("2 di 2 ricerche concluse");
       await page.locator("label").filter({ has: supplier("Kramp") }).getByText(/Ricerca ·/).waitFor();
-      const filters = page.getByRole("group", { name: "Filtra per fornitore" });
+      const filters = page.getByRole("combobox", { name: "Filtra per fornitore" });
       const offer = page.locator(`details[data-offer="${query}"]`);
-      await filters.getByRole("button", { name: /Tecno Garden Nessun risultato/ }).click();
+      await filters.selectOption("tecnogarden");
       assert.ok(!await offer.isVisible());
-      await filters.getByRole("button", { name: /Kramp 1/ }).click();
+      await filters.selectOption("kramp");
       assert.ok(await offer.isVisible());
-      assert.match(await offer.locator("summary").innerText(), /3,45 €/);
+      assert.match(await offer.locator("summary").innerText(), /3,45\s€/);
       assert.ok(await offer.locator("summary").getByText("Promo").isVisible());
-      assert.ok(!await offer.getByRole("link").isVisible());
+      assert.ok(await offer.locator("..").getByRole("link").isVisible());
       await offer.locator("summary").press("Enter");
-      await offer.getByRole("link", { name: /Apri prodotto/ }).waitFor();
-      assert.match(await offer.innerText(), /6,34 €/);
+      await offer.locator("..").getByRole("link", { name: /Apri prodotto/ }).waitFor();
+      assert.match(await offer.innerText(), /6,34\s€/);
       assert.ok(!await page.getByText("Metodo: Playwright", { exact: true }).last().isVisible());
-      await page.getByText("Dettagli tecnici", { exact: true }).click();
+      await page.getByText("Dettagli tecnici", { exact: true }).last().click();
       assert.ok(await page.getByText("Metodo: Playwright", { exact: true }).last().isVisible());
-      await filters.getByRole("button", { name: "Tutti" }).click();
+      await filters.selectOption("");
       assert.equal(searches.length, 2);
       assert.deepEqual(searches[1].suppliers, ["tecnogarden", "kramp"]);
       assert.equal(searches[1].method, "deterministic");
@@ -406,20 +406,21 @@ async function fixture(extension) {
       await text("15 di 15 ricerche concluse");
       await text("5 di 5 codici completati");
       await supplier("Kramp").uncheck();
-      assert.deepEqual(await page.locator("details[data-code]").evaluateAll(rows => rows.map(row => row.dataset.code)), codes);
-      assert.equal(await page.locator('details[data-code] > summary [data-state="completed"]').count(), 15);
+      assert.deepEqual(await page.locator("tbody[data-code]").evaluateAll(rows => rows.map(row => row.dataset.code)), codes);
+      assert.equal(await page.locator('tbody[data-code] [data-state="completed"]').count(), 15);
       assert.equal(await page.locator("details[data-offer]:visible").count(), 0);
-      const partial = page.locator('details[data-code="35061504"] > summary [data-partial="true"]');
-      assert.match(await partial.innerText(), /Kramp[\s\S]*1 codice esatto[\s\S]*Parziale/);
+      const partial = page.locator('tbody[data-code="35061504"] [data-partial="true"]');
+      assert.equal(await partial.locator("..").getAttribute("data-supplier"), "kramp");
+      assert.match(await partial.innerText(), /3,45\s€[\s\S]*Esatto[\s\S]*Parziale/);
       await page.setViewportSize({ width: 390, height: 844 });
       for (const code of codes.slice(0, 2)) {
-        await page.locator(`details[data-code="${code}"] > summary`).press("Enter");
+        await page.locator(`tbody[data-code="${code}"] [data-toggle]`).press("Enter");
         await page.locator(`details[data-offer="${code}"] > summary`).click();
       }
       assert.equal(await page.locator("details[data-offer][open]:visible").count(), 2);
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
       await page.getByRole("button", { name: "Cancella risultati Playwright" }).click();
-      assert.equal(await page.locator("details[data-code]").count(), 0);
+      assert.equal(await page.locator("tbody[data-code]").count(), 0);
       assert.equal(await input.inputValue(), codes.join("\n"));
       console.log("PASS Playwright single filters, folded diagnostics, promo details and five-code mobile batch");
     } else if (extension === "large") {
@@ -433,12 +434,12 @@ async function fixture(extension) {
         for (const supplier of parts) requests[supplier].length = 0;
         await button.click();
         await text("Batch Chrome in corso");
-        await page.locator('details [data-state="completed"]').first().waitFor({ timeout: 30000 });
-        assert.equal(await page.locator("details[data-code]").count(), 40);
+        await page.locator('tbody [data-state="completed"]').first().waitFor({ timeout: 30000 });
+        assert.equal(await page.locator("tbody[data-code]").count(), 40);
         await page.reload();
         await text("Batch Chrome in corso");
         await page.getByText("120 di 120 ricerche concluse").waitFor({ timeout: 360000 });
-        assert.equal(await page.locator('details [data-state="completed"]').count(), 120);
+        assert.equal(await page.locator('tbody [data-state="completed"]').count(), 120);
         for (const supplier of parts) assert.deepEqual(requests[supplier], codes);
         assert.deepEqual(batches, []);
         assert.deepEqual(searches, []);
@@ -555,41 +556,42 @@ async function fixture(extension) {
       await text("Ricerca Chrome terminata");
       await text("Tecno Garden: Accesso richiesto");
       await text("10,25 €");
-      const filters = page.getByRole("group", { name: "Filtra per fornitore" });
-      const granit = filters.getByRole("button", { name: /Granit 1/ });
-      const all = filters.getByRole("button", { name: "Tutti" });
-      assert.equal(await all.getAttribute("aria-pressed"), "true");
+      const filters = page.getByRole("combobox", { name: "Filtra per fornitore" });
+      assert.equal(await filters.inputValue(), "");
       const kramp = page.locator('details[data-offer="KR-01"]');
-      await filters.getByRole("button", { name: "Kramp 1 suggerimento" }).click();
+      await filters.selectOption("kramp");
       await text("Solo suggerimenti.");
-      assert.equal(await kramp.locator('[data-match="uncertain"]').innerText(), "Suggerimento · da verificare");
-      await all.click();
+      assert.equal(await kramp.getAttribute("data-match"), "uncertain");
+      assert.ok(await kramp.isVisible());
+      await filters.selectOption("");
       assert.equal(await page.getByText("Solo suggerimenti.").count(), 0);
-      assert.match(await kramp.locator("summary").innerText(), /3,45 €/);
+      assert.ok(!await kramp.isVisible());
+      await page.getByRole("button", { name: /suggeriment.*da verificare/ }).click();
+      assert.match(await kramp.locator("summary").innerText(), /3,45\s€/);
       assert.ok(await kramp.locator("summary").getByText("Promo").isVisible());
       await kramp.locator("summary").click();
-      assert.equal(await kramp.getByText("Promo", { exact: true }).count(), 2);
-      assert.match(await kramp.innerText(), /6,34 €/);
-      assert.doesNotMatch(await kramp.innerText(), /4,12 €/);
+      assert.equal(await kramp.getByText("Promo", { exact: true }).count(), 1);
+      assert.match(await kramp.innerText(), /6,34\s€/);
+      assert.doesNotMatch(await kramp.innerText(), /4,12\s€/);
       assert.equal(await page.locator('details[data-offer="GR-123"]').getByText("Promo").count(), 0);
       console.log("PASS Kramp product fallback and promotional badge in the summary and expanded offer");
-      await granit.click();
-      assert.equal(await granit.getAttribute("aria-pressed"), "true");
-      assert.equal(await page.getByText("Tecno Garden: Accesso richiesto").isVisible(), false);
+      await filters.selectOption("granit");
+      assert.equal(await filters.inputValue(), "granit");
+      assert.equal(await page.getByText("Tecno Garden: Accesso richiesto").isVisible(), true);
       const offer = page.locator('details[data-offer="GR-123"]');
       const toggle = offer.locator("summary");
-      const product = offer.getByRole("link", { name: /Apri risultati su Granit/ });
+      const product = offer.locator("..").getByRole("link", { name: /Apri risultati su Granit/ });
       assert.ok(await toggle.isVisible());
-      assert.ok(!await product.isVisible());
+      assert.ok(await product.isVisible());
       await toggle.press("Enter");
       await product.waitFor();
       await text("14,50 €");
       await page.setViewportSize({ width: 390, height: 840 });
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
       await toggle.click();
-      assert.ok(!await product.isVisible());
+      assert.ok(await product.isVisible());
       await page.setViewportSize({ width: 1280, height: 850 });
-      await all.click();
+      await filters.selectOption("");
       await text("Tecno Garden: Accesso richiesto");
       console.log("PASS supplier filters, compact rows, keyboard expansion, price details and narrow viewport");
       const before = await read();
@@ -622,10 +624,11 @@ async function fixture(extension) {
       await page.reload();
       await text("Ricerca Chrome terminata");
       await session("Tecno", "authenticated");
-      assert.equal(await page.locator("details[data-offer]:visible").count(), 3);
-      await granit.click();
+      assert.equal(await page.locator("details[data-offer]").count(), 3);
+      assert.equal(await page.locator('details[data-match="uncertain"]:visible').count(), 0);
+      await filters.selectOption("granit");
       assert.equal(await page.locator("details[data-offer]:visible").count(), 1);
-      await filters.getByRole("button", { name: "Tutti" }).click();
+      await filters.selectOption("");
       await page.clock.fastForward(125_000);
       assert.equal(await page.getByText("Connesso", { exact: true }).count(), 4);
       assert.equal(await rechecks.count(), 0);
@@ -653,7 +656,7 @@ async function fixture(extension) {
       const worker = context.serviceWorkers()[0];
       const read = () => worker.evaluate(async () =>
         JSON.parse((await chrome.storage.session.get("currentBatch")).currentBatch).batch);
-      await page.locator('details [data-state="intervention"]').first().waitFor();
+      await page.locator('tbody [data-state="intervention"]').first().waitFor();
       await text("Tecno Garden in pausa.");
       await page.reload();
       const resume = page.getByRole("button", { name: "Riprendi ricerca" });
@@ -672,8 +675,8 @@ async function fixture(extension) {
       assert.equal(resumed.tasks.filter(t => t.state === "completed").length, 14);
       assert.equal(tecno(resumed)[1].reply.outcome.products.length, 1);
       assert.deepEqual(requests.tecnogarden, codes.slice(1));
-      const row = page.locator("details[data-code]").first();
-      await row.locator(":scope > summary").click();
+      const row = page.locator("tbody[data-code]").first();
+      await row.locator("[data-toggle]").click();
       await text("Esito tecnico: Modulo di accesso visibile");
       const retry = row.getByRole("button", { name: /Riprova ricerca .*Tecno Garden .*698369/ });
       assert.ok(await retry.isDisabled());
@@ -683,7 +686,8 @@ async function fixture(extension) {
       await retry.click();
       await text("Batch Chrome in corso");
       await page.reload();
-      await page.getByText(/Completate 15\b/).waitFor({ timeout: 30000 });
+      await page.locator('tbody [data-state="completed"]').nth(14).waitFor({ timeout: 30000 });
+      await text("15 di 15 ricerche concluse");
       const after = await read();
       assert.equal(after.batchId, before.batchId);
       assert.equal(after.executionMode, "separate");
@@ -692,11 +696,11 @@ async function fixture(extension) {
       assert.deepEqual(requests.tecnogarden, [...codes.slice(1), codes[0]]);
       assert.deepEqual(requests.errezeta, codes);
       assert.deepEqual(requests.kramp, codes);
-      assert.equal(await page.locator('details [data-state="completed"]').count(), 15);
+      assert.equal(await page.locator('tbody [data-state="completed"]').count(), 15);
       assert.equal(await page.getByRole("button", { name: /Riprova ricerca/, includeHidden: true }).count(), 0);
       await session("Tecno", "authenticated");
       assert.equal(await page.getByRole("link", { name: /^Accedi a / }).count(), 0);
-      await row.locator(":scope > summary").click();
+      await row.locator("[data-toggle]").click();
       await row.locator("details[data-offer] summary").click();
       await row.getByRole("link", { name: /Apri prodotto/ }).waitFor();
       assert.deepEqual([...batches, ...searches], []);
@@ -734,7 +738,7 @@ async function fixture(extension) {
         assert.equal(batch.executionMode, "separate");
         assert.equal(batch.tasks.length, 4 * n);
         assert.ok(batch.tasks.every(t => t.state === "completed"));
-        assert.equal(await page.locator('details[data-code] [data-state="completed"]').count(), 4 * n);
+        assert.equal(await page.locator('tbody[data-code] [data-state="completed"]').count(), 4 * n);
         for (const id of parts) assert.deepEqual(requests[id], selected);
         assert.deepEqual(granitVisits.map(v => v.code), selected);
         assert.ok(granitVisits.every(v => v.separate && v.granit && v.activeCount === 1));
@@ -749,42 +753,54 @@ async function fixture(extension) {
           assert.match(product.availabilityText, /magazzino/);
         }
         if (slowGranitCode) {
-          const row = page.locator(`details[data-code="${slowGranitCode}"]`);
-          await row.locator(":scope > summary").click();
+          const row = page.locator(`tbody[data-code="${slowGranitCode}"]`);
+          await row.locator("[data-toggle]").click();
           const first = row.locator('details[data-offer="GR-123"]');
-          assert.match(await first.locator("summary").innerText(), /magazzino[\s\S]*10,25 €/);
+          assert.match(await first.locator("summary").innerText(), /Disponibile[\s\S]*10,25\s€/);
           await first.locator("summary").click();
-          assert.match(await first.innerText(), /14,50 €/);
-          assert.match(await row.locator('details[data-offer="GR-456"] summary').innerText(), /33,00 €/);
+          assert.match(await first.innerText(), /magazzino[\s\S]*14,50\s€/);
+          assert.match(await row.locator('details[data-offer="GR-456"] summary').innerText(), /33,00\s€/);
           console.log("PASS delayed Granit net price and stock stay with their own card after a batch refresh");
         }
         console.log(`PASS Granit selected in one dedicated window, ${4 * n} distinct results with matching references and prices`);
       }
       for (const site of ["Tecno", "Errezeta", "Kramp"]) await supplier(site).uncheck();
-      await input.fill(codes.slice(0, 2).join("\n"));
-      omitGranitPrices = true;
+      await input.fill(codes.slice(0, 3).join("\n"));
+      omitGranitPrices.add(codes[0]);
+      omitGranitPrices.add(codes[1]);
       granitVisits.length = 0;
       await submit.click();
-      await page.getByText("Ricerca in pausa", { exact: true }).waitFor({ timeout: 30_000 });
-      assert.match(await page.locator('summary [data-state="suspended"]').innerText(), /Da riprendere/);
-      assert.ok(await page.getByRole("button", { name: "Riprendi ricerca" }).isDisabled());
-      await page.getByText(/Completate 1 \(di cui 1 parziale\)/).waitFor();
-      const partialCode = page.locator(`details[data-code="${codes[0]}"]`);
-      await partialCode.locator(':scope > summary [data-partial="true"]').click();
-      await text("Prezzo netto non rilevato per 1 offerta. Controlla i prezzi su Granit.");
-      const before = await read();
-      assert.deepEqual(before.tasks.map(t => t.state), ["completed", "suspended"]);
-      assert.equal(granitVisits.length, 1);
-      await context.pages().find(tab => tab.url().includes("granit-parts.it/e/search")).close();
-      omitGranitPrices = false;
-      await page.getByRole("checkbox", { name: /Ho verificato/ }).check();
-      await page.getByRole("button", { name: "Riprendi ricerca" }).click();
+      await text("Batch Chrome in corso");
       await finished();
-      assert.deepEqual((await read()).tasks[0], before.tasks[0]);
-      assert.deepEqual(granitVisits.map(v => v.code), codes.slice(0, 2));
-      assert.notEqual(granitVisits[0].windowId, granitVisits[1].windowId);
       await clean();
-      console.log("PASS missing Granit prices preserve the tab and partial result, resume only the next code");
+      assert.equal(await page.getByRole("button", { name: "Riprendi ricerca" }).count(), 0);
+      await page.getByText(/1 completa · 2 parziali/).waitFor();
+      const continued = await read();
+      assert.deepEqual(continued.tasks.map(t => t.state), ["completed", "completed", "completed"]);
+      assert.ok(!continued.cleanupUnverified);
+      assert.deepEqual(granitVisits.map(v => v.code), codes.slice(0, 3));
+      assert.equal(new Set(granitVisits.map(v => v.windowId)).size, 1);
+      assert.equal(new Set(granitVisits.map(v => v.tabId)).size, 3);
+      for (const [i, task] of continued.tasks.entries()) {
+        const [product] = task.reply.outcome.products;
+        assert.equal(product.references, codes[i]);
+        if (i < 2) assert.equal(product.customerPriceLabel, undefined);
+        else assert.match(product.customerPriceLabel, /12,25/);
+      }
+      const partialCode = page.locator(`tbody[data-code="${codes[0]}"]`);
+      await partialCode.locator(':scope [data-partial="true"]').click();
+      await text("Prezzo netto non rilevato per 1 offerta. Controlla i prezzi su Granit.");
+      console.log("PASS consecutive unpriced Granit results remain partial and the next code runs automatically");
+      await input.fill(codes[0]);
+      await submit.click();
+      // The unpriced lookup waits up to 12 seconds for the commercial fields.
+      await page.getByText("Ricerca Chrome terminata", { exact: true }).waitFor({ timeout: 30_000 });
+      assert.ok((await read()).cleanupUnverified);
+      await context.pages().find(tab => tab.url().includes("granit-parts.it/e/search")).close();
+      omitGranitPrices.clear();
+      await clean();
+      console.log("PASS a single unpriced Granit lookup retains its tab for inspection");
+      await input.fill(codes.slice(0, 2).join("\n"));
       granitVisits.length = 0;
       await submit.click();
       await text("Batch Chrome in corso");
@@ -801,9 +817,19 @@ async function fixture(extension) {
       assert.ok(personal);
       await text("Ricerca in pausa");
       assert.equal(granitVisits.length, 1);
-      assert.deepEqual((await read()).tasks.map(t => t.state), ["completed", "suspended"]);
+      const before = await read();
+      assert.deepEqual(before.tasks.map(t => t.state), ["completed", "suspended"]);
+      assert.match(await page.locator('tbody [data-state="suspended"]').innerText(), /Da riprendere/);
+      assert.ok(await page.getByRole("button", { name: "Riprendi ricerca" }).isDisabled());
       assert.ok(await worker.evaluate(async id => (await chrome.tabs.get(id)).active, personal.id));
       await worker.evaluate(id => chrome.tabs.remove(id), personal.id);
+      await page.getByRole("checkbox", { name: /Ho verificato/ }).check();
+      await page.getByRole("button", { name: "Riprendi ricerca" }).click();
+      await finished();
+      assert.deepEqual((await read()).tasks[0], before.tasks[0]);
+      assert.deepEqual(granitVisits.map(v => v.code), codes.slice(0, 2));
+      assert.notEqual(granitVisits[0].windowId, granitVisits[1].windowId);
+      await clean();
       console.log("PASS Granit leaves a newly selected personal tab alone between lookups");
       granitVisits.length = 0;
       await input.fill(codes.slice(0, 3).join("\n"));
@@ -835,9 +861,9 @@ async function fixture(extension) {
       assert.ok(await page.getByRole("radio", { name: "Finestra attuale" }).isChecked());
       await page.getByRole("button", { name: "Cerca 10 codici" }).click();
       await text("Batch Chrome in corso");
-      const rows = page.locator("details[data-code]");
+      const rows = page.locator("tbody[data-code]");
       assert.equal(await rows.count(), 10);
-      await rows.first().locator(":scope > summary").click();
+      await rows.first().locator("[data-toggle]").click();
       await text("Tecno Garden: Nessun risultato");
       assert.ok(await method("deterministic").isDisabled());
       await page.setViewportSize({ width: 390, height: 840 });
@@ -872,7 +898,7 @@ async function fixture(extension) {
       holdKramp = true;
       await input.fill(codes.slice(0, 3).join("\n"));
       await submit.click();
-      await rows.first().locator(":scope > summary").click();
+      await rows.first().locator("[data-toggle]").click();
       await text("Tecno Garden: Nessun risultato");
       await page.getByRole("button", { name: "Annulla batch" }).click();
       await text("Batch Chrome annullato");
@@ -898,7 +924,7 @@ async function fixture(extension) {
       assert.equal(await rows.locator('[data-state="intervention"]').count(), 1);
       assert.deepEqual(requests.errezeta.slice(beforeExpiry), codes.slice(0, 2));
       assert.equal(await rows.locator('[data-state="suspended"]').count(), 1);
-      await rows.nth(1).locator(":scope > summary").click();
+      await rows.nth(1).locator("[data-toggle]").click();
       await text("Errezeta Garden: Accesso richiesto");
       await rows.nth(1).getByText("Tecno Garden: Nessun risultato", { exact: true }).waitFor();
       assert.equal(context.pages().length, pagesBefore);
@@ -920,7 +946,8 @@ async function fixture(extension) {
       console.log("PASS revision-only status and explicit login recovery for never-started work");
       await rows.nth(1).getByRole("checkbox", { name: /Confermo/ }).check();
       await rows.nth(1).getByRole("button", { name: /Riprova ricerca/ }).click();
-      await page.getByText(/Completate 6\b/).waitFor();
+      await rows.locator('[data-state="completed"]').nth(5).waitFor();
+      await text("6 di 6 ricerche concluse");
       assert.deepEqual(requests.errezeta.slice(beforeExpiry), [...codes.slice(0, 3), codes[1]]);
       assert.equal(requests.tecnogarden.length, prior);
       console.log("PASS explicit retry of just the Errezeta login result in the current window");
@@ -987,7 +1014,7 @@ async function fixture(extension) {
       assert.ok(await method("deterministic").isDisabled());
       await page.getByRole("link", { name: "Apri Errezeta Garden" }).waitFor();
       await text("Ricerca Chrome terminata");
-      await page.getByRole("heading", { name: /Risultato parziale/ }).waitFor();
+      await page.getByText(/Risultato parziale · /).first().waitFor();
       await text("Kramp: Nessun risultato");
       await text("Filtro di prova");
       await text("10,25 €");

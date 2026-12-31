@@ -43,7 +43,7 @@ interface SchedulerOptions {
   load(): Promise<StoredRun | undefined>;
   used(requestId: string): Promise<boolean>;
   save(run: StoredRun | undefined, requestId?: string): Promise<void>;
-  lookup(task: BatchTask, windowId: number, signal: AbortSignal, openerTabId: number): Promise<unknown>;
+  lookup(task: BatchTask, windowId: number, signal: AbortSignal, openerTabId: number, multipleCodes: boolean): Promise<unknown>;
   schedule(delayMs: number | undefined): void;
   now(): number;
   concurrency?: number;
@@ -53,6 +53,7 @@ interface SchedulerOptions {
 }
 
 export const RETENTION_MS = 2 * 60 * 60_000;
+const GRANIT_FOREGROUND_RECHECK_MS = 1_000;
 const RESERVE_BYTES = 8192; // terminal timestamps, state changes and diagnostics for up to 120 cells
 
 function sameOwner(a: BatchOwner, b: BatchOwner) {
@@ -90,6 +91,7 @@ export class BatchScheduler {
   private opening?: symbol;
   private retiring?: ExecutionWindow;
   private stopping?: string;
+  private foregroundWait?: { taskId: string; until: number };
   private readonly controllers = new Map<string, AbortController>();
   private transitions: Promise<void>;
   readonly ready: Promise<void>;
@@ -151,6 +153,7 @@ export class BatchScheduler {
   }
 
   private abort() {
+    this.foregroundWait = undefined;
     this.options.schedule(undefined);
     for (const controller of this.controllers.values()) controller.abort();
   }
@@ -394,11 +397,25 @@ export class BatchScheduler {
         }
         // Between Granit codes the progress page must be selected again. Never
         // take the foreground back from a user tab or use the app as fallback.
-        if (supplier === "granit" && run.batch.partNumbers.length > 1 &&
-            (!run.execution || !this.options.windows ||
-              !await bounded(this.options.windows.canStartForeground(run.execution), 3000, false))) {
-          pauseGranit = true;
-          continue;
+        if (supplier === "granit" && run.batch.partNumbers.length > 1) {
+          // Allow a brief tab transition in the same verified window. Recheck
+          // on wake so cancellation and the other suppliers remain responsive.
+          const waiting = this.foregroundWait;
+          if (waiting?.taskId === task.id && waiting.until > now) {
+            nextDelay = Math.min(nextDelay ?? Infinity, waiting.until - now);
+            continue;
+          }
+          this.foregroundWait = undefined;
+          if (!run.execution || !this.options.windows ||
+              !await bounded(this.options.windows.canStartForeground(run.execution), 3000, false)) {
+            if (waiting?.taskId === task.id) {
+              pauseGranit = true;
+            } else {
+              this.foregroundWait = { taskId: task.id, until: this.options.now() + GRANIT_FOREGROUND_RECHECK_MS };
+              nextDelay = Math.min(nextDelay ?? Infinity, GRANIT_FOREGROUND_RECHECK_MS);
+            }
+            continue;
+          }
         }
         claims.push({ ...task, state: "running", startedAt: now });
       }
@@ -421,7 +438,7 @@ export class BatchScheduler {
     const controller = new AbortController();
     this.controllers.set(task.id, controller);
     const lookup = async () => this.options.lookup(task, run.execution?.windowId ?? run.owner.windowId,
-      controller.signal, run.execution?.progressTabId ?? run.owner.tabId);
+      controller.signal, run.execution?.progressTabId ?? run.owner.tabId, run.batch.partNumbers.length > 1);
     // Allow normal collector cleanup first. A hung browser API must not hold
     // the whole scheduler forever after an abort.
     let timeout: ReturnType<typeof setTimeout> | undefined;
@@ -457,8 +474,7 @@ export class BatchScheduler {
             (t.state === "pending" || (t.state === "suspended" && !canLogin))) {
           return { ...t, state: canLogin ? "suspended" : "intervention", finishedAt };
         }
-        // Granit can intentionally keep a result tab open for price inspection.
-        // Preserve that result and leave the remaining codes for explicit resume.
+        // A released tab or failed cleanup still requires explicit recovery.
         if (unverified && task.supplier === "granit" && t.supplier === "granit" && t.state === "pending") {
           return { ...t, state: "suspended", finishedAt };
         }
