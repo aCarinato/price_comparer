@@ -56,7 +56,7 @@ Lascia selezionata **Finestra separata**. Nel campo **Codici produttore** scrivi
 
 ### 4. Apri i risultati
 
-Quando leggi **Ricerca terminata**, seleziona un’offerta per vedere i dettagli. Se hai cercato più codici, fai prima clic sulla riga del codice. Controlla e chiudi le schede di ricerca rimaste aperte. Prima di cambiare account premi **Cancella risultati**.
+Quando leggi **Ricerca terminata**, seleziona un’offerta per vedere i dettagli. Se hai cercato più codici, premi il codice per confrontare i fornitori oppure una cella per vedere solo quel fornitore. Controlla e chiudi le schede di ricerca rimaste aperte. Prima di cambiare account premi **Cancella risultati**.
 
 ### Per cercare più codici
 
@@ -69,10 +69,12 @@ Con Granit e più codici serve la **Finestra separata**. Se mancano tutti i prez
 ## Controlla le offerte
 
 1. **Leggi la tabella**. Ogni riga corrisponde a un codice. La cifra principale è il prezzo cliente del codice esatto oppure, se manca l’articolo esatto, di un compatibile dichiarato. Un’alternativa disponibile può comparire sotto il prezzo principale. Con soli suggerimenti vedi quanti articoli sono da verificare.
-2. **Apri un codice** per confrontare le offerte. Premi una cella per concentrarti su un fornitore. Con un solo codice le offerte sono già aperte.
-3. In **Confronto** trovi prima i codici esatti, poi i compatibili. Apri **Suggerimenti da verificare** per vedere gli altri articoli. Se sono gli unici risultati, li vedi subito. Scegli **Fornitore** per leggere le offerte portale per portale.
-4. Filtra per fornitore, corrispondenza, disponibilità, tipo o presenza del prezzo cliente. Puoi ordinare per prezzo all’interno di ciascun gruppo. **Azzera filtri** torna a tutte le offerte. I filtri non avviano nuove ricerche.
-5. Le **due pagine sovrapposte** copiano il codice della riga. Accanto a un articolo copiano il codice del fornitore. Se compare un campo di testo, copia a mano. La **freccia verso l’alto a destra** apre il portale in una nuova scheda. Apri la riga dell’articolo per leggere i dettagli.
+2. **Premi una cella** per vedere le offerte e gli avvisi di quel fornitore. Se non ci sono offerte, trovi l’esito della ricerca o l’indicazione sui filtri. Premi un’altra cella per cambiare fornitore, il codice o **Torna al confronto** per confrontarli, **Chiudi** per richiudere la sezione. Con un solo codice le offerte sono già aperte.
+3. In **Confronto** trovi prima i codici esatti, poi i compatibili. Leggi **Corrispondenza** per capire come l’articolo corrisponde al codice cercato e **Tipo** per vedere se è originale o aftermarket. Premi **Mostra … suggerimenti da verificare** per vedere gli altri articoli. Se sono gli unici risultati, li vedi subito. Scegli **Fornitore** per leggere le offerte portale per portale.
+4. Filtra per fornitore, corrispondenza, disponibilità, tipo o presenza del prezzo cliente. Puoi ordinare per prezzo all’interno di ciascun gruppo. **Azzera filtri** rimuove i filtri senza chiudere il fornitore che stai guardando. I filtri non avviano nuove ricerche.
+5. Premi la riga dell’articolo o la freccia in fondo a destra per leggere i dettagli. Puoi tenere aperti più articoli per confrontarli. Le **due pagine sovrapposte** copiano il codice della riga. Accanto a un articolo copiano il codice del fornitore. Se compare un campo di testo, copia a mano. La **freccia diagonale** apre il portale in una nuova scheda.
+
+Se Granit propone un codice diverso, le offerte restano tra i **Suggerimenti da verificare**. Controlla la compatibilità prima di ordinare. In fondo alla sezione, **Dettagli tecnici** contiene il messaggio completo e i tempi della ricerca.
 
 **Prezzo non rilevato** significa che il prezzo cliente manca. Il prodotto può essere disponibile. Verifica il prezzo sul portale, soprattutto per Granit. Un prezzo basso potrebbe riferirsi a un pezzo, a una confezione o a un diverso trattamento IVA.
 
@@ -97,5 +99,6 @@ Per Kramp, **Disponibile a magazzino** indica la disponibilità. Apri l’artico
 ### Se serve aiuto
 
 - **Connessione interrotta** · Premi **Riconnetti ricerca** nella scheda originale. Per fermare una ricerca in corso usa **Annulla ricerca**.
+- **Controllo scheda perso** · Se la ricerca si ferma su Kramp, i codici successivi segnati **Non avviata** non sono stati cercati su quel portale. Attendi la fine delle altre ricerche e annota i risultati che ti servono. Una nuova ricerca li sostituisce. Controlla l’accesso nello stesso profilo Chrome e chiudi le vecchie schede di ricerca. Riprova solo con Kramp, a partire dal codice interrotto. Lascia la scheda Kramp in secondo piano.
 - **Accesso richiesto** · Accedi con lo stesso account e chiudi le vecchie schede di ricerca. Se compare **Riprova ricerca**, spunta la casella e premi il pulsante entro 30 minuti dall’avvio per ripetere solo la ricerca indicata.
 - **Problema persistente** · Premi **Copia informazioni diagnostiche** e invia il testo al referente. Se appare un riquadro, copia il testo a mano. Evita schermate con prezzi, dati dell’account o password.

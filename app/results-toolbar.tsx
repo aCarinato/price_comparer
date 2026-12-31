@@ -58,8 +58,10 @@ export function ResultsToolbar({ suppliers, view, change, count, total }: {
       <option value="asc">Prezzo crescente</option>
       <option value="desc">Prezzo decrescente</option>
     </select>
-    <span role="status" aria-atomic="true">{active ? `${count} di ${total} offerte${count === 0 && total ? " · Nessuna offerta con questi filtri" : ""}`
-      : `${total} ${total === 1 ? "offerta" : "offerte"}`}</span>
+    <span role="status" aria-atomic="true">
+      {active && `${count} di `}{total} {total === 1 ? "risultato" : "risultati"}
+      {active && count === 0 && total > 0 && " · Nessuna offerta con questi filtri"}
+    </span>
     <button className={styles.reset} type="button" disabled={!active && sort === "relevance"}
       onClick={() => change({ ...initialView, bySupplier })}>Azzera filtri</button>
   </div>;

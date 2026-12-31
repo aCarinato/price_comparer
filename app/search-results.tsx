@@ -52,17 +52,19 @@ export function SearchResults<T extends ResultTask>({
     counts.partial && `${counts.partial} ${counts.partial === 1 ? "parziale" : "parziali"}`,
     counts.failed && `${counts.failed} ${counts.failed === 1 ? "errore" : "errori"}`,
     counts.cancelled && `${counts.cancelled} ${counts.cancelled === 1 ? "annullata" : "annullate"}`,
-    counts.intervention && `${counts.intervention} da verificare`,
+    counts.needsReview && `${counts.needsReview} da verificare`,
     counts.interrupted && `${counts.interrupted} ${counts.interrupted === 1 ? "interrotta" : "interrotte"}`,
     counts.suspended && `${counts.suspended} ${pause ? "in pausa" : counts.suspended === 1 ? "non avviata" : "non avviate"}`,
     counts.storage_limit && `${counts.storage_limit} ${counts.storage_limit === 1 ? "non salvata" : "non salvate"}`,
   ].filter(Boolean).join(" · ");
   const suppliers = SUPPLIER_IDS.filter(id => tasks.some(task => task.supplier === id));
   const results = tasks.flatMap(task => task.result ?? []);
+  const stopCodes = new Map(tasks.filter(task => task.state === "intervention" && task.result)
+    .map(task => [task.supplier, task.query]));
   const rows = partNumbers.map(query => {
     const row = suppliers.flatMap(id => tasks.find(task => task.query === query && task.supplier === id) ?? []);
     const offers = row.flatMap(task => task.result?.offers ?? []).filter(offer => matches(offer, view.filters));
-    return { query, tasks: row, offers, pause, view, renderAction };
+    return { query, tasks: row, offers, pause, view, renderAction, stopCodes };
   });
   const total = results.reduce((sum, result) => sum + result.offers.length, 0);
   return (
@@ -74,8 +76,10 @@ export function SearchResults<T extends ResultTask>({
           <small>{details}</small>
         </div>
         <div>
-          <strong>{counts.finished} di {counts.total} {counts.total === 1 ? "ricerca conclusa" : "ricerche concluse"}</strong>
-          <progress value={counts.finished} max={counts.total} aria-label="Ricerche concluse" />
+          <strong>{counts.finished} di {counts.total} {counts.skipped
+            ? `· ${counts.skipped} ${counts.skipped === 1 ? "non avviata" : "non avviate"}`
+            : counts.total === 1 ? "ricerca conclusa" : "ricerche concluse"}</strong>
+          <progress value={counts.finished} max={counts.total} aria-label="Avanzamento ricerca" />
         </div>
         {action}
       </div>
@@ -86,8 +90,8 @@ export function SearchResults<T extends ResultTask>({
         {!active && results.length === counts.total && <span>Totale · {resultHeading(results)}</span>}
       </div>}
       <p className={styles.resultHint}>
-        {!single && "Apri un codice per il confronto o seleziona un fornitore nella riga. "}
-        {total > 0 && "Prezzi cliente. Verifica IVA, confezione e base prezzo nei dettagli. "}
+        {!single && "Premi il codice per il confronto o una cella per il singolo fornitore. "}
+        {total > 0 && "Prezzi cliente. Controlla IVA e confezione nei dettagli. "}
         {active ? action ? "Se cambi account, ferma la ricerca e cancella i risultati." : "Mantieni lo stesso account durante la ricerca."
           : "Prima di cambiare account, cancella i risultati."}
       </p>
@@ -96,7 +100,7 @@ export function SearchResults<T extends ResultTask>({
       {view.sort !== "relevance" && <p className={comparison.warning}>
         Ordine per prezzo cliente nel gruppo. IVA e quantità possono differire. Prezzi da verificare in fondo.
       </p>}
-      {single ? <ProductResults {...rows[0]} single /> :
+      {single ? <ProductResults {...rows[0]} /> :
         <table className={comparison.matrix} aria-label="Confronto per codice e fornitore">
           <thead><tr>
             <th scope="col">Codice cercato</th>

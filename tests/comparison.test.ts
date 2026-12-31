@@ -181,6 +181,20 @@ test("complete, partial and failed counts are disjoint, suspended work is unfini
   assert.equal(progress([...tasks, { ...tasks[0], state: "suspended", result: undefined }]).finished, 20);
 });
 
+test("a stopped supplier queue counts only unstarted interventions as skipped", () => {
+  const task: ResultTask = { supplier: "kramp", query: "698369", state: "intervention", startedAt: 0 };
+  const skipped = { ...task, startedAt: null };
+  const counts = progress([
+    task, { ...skipped, query: "35061504" }, { ...skipped, query: "182004340/1" },
+    { ...skipped, query: "182004340/10", state: "suspended" },
+    { ...task, query: "35061508", startedAt: undefined },
+  ]);
+  assert.equal(counts.skipped, 2);
+  assert.equal(counts.needsReview, 2);
+  assert.equal(counts.suspended, 1);
+  assert.equal(counts.finished, 4);
+});
+
 test("a whole-euro grouped label cannot be ranked as just its first digit", () => {
   const product = { title: "Motore", supplierCode: "G1", references: "G1", availabilityText: "Disponibile" };
   const result = granitSearchResponse("G1", {

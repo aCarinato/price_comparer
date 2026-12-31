@@ -103,7 +103,7 @@ async function checkComparison(page) {
   await row.getByRole("link", { name: "Apri Tecno Garden" }).waitFor();
   assert.match(await row.innerText(), /Esito non verificato/);
   assert.equal(await row.locator('[data-match="uncertain"]').count(), 1);
-  assert.ok(await row.locator("details[data-offer] summary").getByText("Rif. produttore · " + reference, { exact: true }).isVisible());
+  assert.ok(await row.locator("tbody[data-offer] [data-summary]").getByText("Rif. produttore · " + reference, { exact: true }).isVisible());
   assert.deepEqual(await mixed.locator("[data-match]").evaluateAll(nodes => nodes.map(n => n.dataset.match)),
     ["exact_reference", "supplier_declared_compatibility", "uncertain"]);
   await page.setViewportSize({ width: 390, height: 840 });

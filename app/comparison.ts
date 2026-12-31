@@ -5,7 +5,15 @@ export interface ResultTask {
   query: string;
   supplier: ResultSupplierId;
   state: TaskState;
+  startedAt?: number | null;
+  alternativeQuery?: string;
   result?: DisplaySupplierLookupResult;
+}
+
+// Chrome stops the supplier queue after an intervention. Only the tasks
+// without a start time or reply were skipped. Suspended tasks can still resume.
+export function wasSkipped(task: ResultTask) {
+  return task.state === "intervention" && task.startedAt === null && !task.result;
 }
 
 export type Availability = "available" | "incoming" | "on_request" | "unknown" | "unavailable";
@@ -132,8 +140,9 @@ export function summarize(offers: readonly Offer[]) {
 export function progress(tasks: readonly ResultTask[]) {
   const counts = batchCounts({ tasks });
   const partial = tasks.filter(task => task.state === "completed" && task.result?.status === "partial").length;
+  const skipped = tasks.filter(wasSkipped).length;
   return {
-    ...counts, complete: counts.completed - partial, partial,
+    ...counts, complete: counts.completed - partial, partial, skipped, needsReview: counts.intervention - skipped,
     finished: counts.total - counts.pending - counts.running - counts.suspended,
   };
 }

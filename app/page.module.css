@@ -73,7 +73,7 @@
 .agentOptions p { max-width: 760px; margin-top: 9px; color: #6b6250; font-size: 12px; line-height: 1.5; }
 .notice { margin-top: 18px; display: flex; align-items: center; gap: 11px; padding: 15px 17px; border: 1px solid #d6ddd6; border-radius: 12px; background: white; color: #455048; font-size: 14px; }
 .error { border-color: #e8c9c4; color: #8b3328; background: #fff8f7; }
-.batchProgress { margin-top: 18px; display: grid; grid-template-columns: minmax(0, 1fr) minmax(160px, 280px) auto; align-items: center; gap: 18px; padding: 16px 18px; border: 1px solid #d6ddd6; border-radius: 12px; background: white; }
+.batchProgress { margin-top: 18px; display: grid; grid-template-columns: minmax(0, 1fr) minmax(160px, 280px) auto; align-items: center; gap: 10px 18px; padding: 10px 14px; border: 1px solid #d6ddd6; border-radius: 8px; background: white; }
 .batchProgress > div { display: grid; gap: 4px; min-width: 0; }
 .batchProgress > div:first-child { display: flex; align-items: baseline; flex-wrap: wrap; column-gap: 10px; }
 .batchProgress > div:first-child small:last-child { flex-basis: 100%; }
@@ -83,22 +83,24 @@
 .batchProgress button { min-height: 38px; padding: 0 13px; border: 1px solid #c7d0c8; border-radius: 8px; background: white; color: #7f3c32; font: inherit; font-size: 12px; font-weight: 700; cursor: pointer; }
 .spinner { width: 17px; height: 17px; border: 2px solid #c7d8cb; border-top-color: #276846; border-radius: 50%; animation: spin .8s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
-.batchResults { margin-top: 24px; }
+.batchResults { margin-top: 16px; }
 .batchResults :focus-visible { outline: 3px solid #2872a1; outline-offset: 2px; scroll-margin-top: 60px; }
 .accessIntro:empty { display: none; }
-.batchResults .accessIntro { color: #724719; max-width: none; }
-.resultHint { margin: 14px 0; font-size: 13px; line-height: 1.5; color: #536058; }
-.supplierStatus { display: flex; gap: 8px 18px; flex-wrap: wrap; margin: 5px 0; padding: 7px 10px; border-left: 3px solid #bec9c0; background: #f3f5f2; line-height: 1.4; font-size: 13px; }
+.batchResults .accessIntro { margin-top: 7px; color: #724719; max-width: none; }
+.resultHint { margin: 7px 0; font-size: 12px; line-height: 1.5; color: #536058; }
+.supplierStatus { display: flex; gap: 3px 12px; flex-wrap: wrap; margin: 2px 0 5px; padding: 5px 8px; border-left: 3px solid #bec9c0; background: #f3f5f2; line-height: 1.4; font-size: 13px; }
 .supplierStatus span { color: #536058; }
 .supplierStatus[data-task] { background: #edf2f6; border-color: #70869a; }
-.supplierStatus.partial, .supplierStatus.access_unverified { border-color: #c48b27; background: #fbf3df; }
+.supplierStatus.partial, .supplierStatus.access_unverified { border-color: #c48b27; background: #fffaf0; }
 .supplierStatus a { text-decoration: underline; text-underline-offset: 3px; font-weight: 600; }
-.supplierStatus.login_required, .supplierStatus.timeout, .supplierStatus.access_blocked, .supplierStatus.navigation_error, .supplierStatus.extraction_error, .supplierStatus.configuration_error, .supplierStatus.agent_error { border-color: #bf5749; background: #fbecea; }
+.supplierStatus.login_required, .supplierStatus.timeout, .supplierStatus.access_blocked, .supplierStatus.navigation_error, .supplierStatus.extraction_error, .supplierStatus.configuration_error, .supplierStatus.agent_error { border-color: #bf5749; background: #fff7f5; }
 .runMetadata { display: flex; flex-wrap: wrap; gap: 8px 18px; margin: 3px 0 8px; color: #536058; font-size: 11px; }
-.technicalDetails { margin-left: auto; font-size: 12px; }
-.technicalDetails summary { cursor: pointer; color: #435b4c; text-align: right; }
-.technicalDetails[open] { flex-basis: 100%; }
-.technicalDetails .runMetadata { margin: 8px 0 0; justify-content: flex-end; }
+.technicalDetails { margin-top: 2px; font-size: 12px; color: #435b4c; }
+.technicalDetails summary { cursor: pointer; padding: 6px 0; width: fit-content; }
+.technicalDetails summary:hover { text-decoration: underline; }
+.technicalDetails > div { background: #f6f8f5; border-top: 1px solid #dce5dc; padding: 8px 12px; }
+.technicalDetails p { margin-top: 4px; }
+.technicalDetails .runMetadata { margin: 5px 0 0; }
 .siteFooter { max-width: 1480px; margin: 0 auto; padding: 24px 28px 36px; border-top: 1px solid #dce1da; color: #748078; font-size: 12px; }
 @media (max-width: 720px) {
   .main { padding: 26px 12px 64px; }

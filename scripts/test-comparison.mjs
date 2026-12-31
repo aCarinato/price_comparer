@@ -9,7 +9,8 @@ import { krampLookupReply } from "../lib/extension/kramp-protocol.ts";
 import { granitLookupReply } from "../lib/extension/granit-protocol.ts";
 
 const air = "698369", belt = "35061508", blade = "182004340/1", typo = "182004340/10";
-const codes = [air, "35061504", blade, typo, belt];
+const requested = "35061504";
+const codes = [air, requested, blade, typo, belt];
 const reply = {
   tecnogarden: tecnoGardenLookupReply, errezeta: errezetaLookupReply, kramp: krampLookupReply, granit: granitLookupReply,
 };
@@ -61,7 +62,10 @@ function products(query) {
     granit: query === typo ? [] : [{ supplierCode: "GR-440", references: blade, title: "Lama", availabilityText: available }],
   };
   return {
-    tecnogarden: [tecno(query, "Cinghia di trasmissione", "27,94 €", "ORIGINALE")],
+    tecnogarden: query === requested ? [
+      tecno(query, "Cinghia originale trattorino Stiga 98 S SD", "16,28 €", "ORIGINALE"),
+      tecno("520232", "Cinghia trattorino Stiga 98 S SD", "13,95 €", "ADATTABILE", query),
+    ] : [tecno(query, "Cinghia di trasmissione", "27,94 €", "ORIGINALE")],
     errezeta: [errezeta("A35061", "Cinghia dentata", "9,45 €")],
     kramp: [kramp("K13506", "Cinghia trapezoidale", "19,80 €", "35061508/0; 135061508/0; 35065701/0")],
     granit: ["34,76 €", "35,50 €"].map((customerPriceLabel, i) => ({
@@ -70,14 +74,22 @@ function products(query) {
   };
 }
 
-export function purchasingFixture(partNumbers, version) {
+export function purchasingFixture(partNumbers, version, krampReleased = false) {
   const selection = { partNumbers, executionMode: "separate", suppliers: Object.keys(reply) };
   const batchId = "purchasing-fixture";
   const now = Date.now();
   const tasks = batchTasks(batchId, selection).map(task => {
+    if (krampReleased && task.supplier === "kramp") {
+      const stopped = { ...task, state: "intervention", finishedAt: now + 1200 };
+      if (task.query !== partNumbers[0]) return stopped;
+      return { ...stopped, startedAt: now, reply: krampLookupReply(task.id, version, {
+        status: "tab_released", products: [], durationMs: 1200, candidateCount: 0,
+      }) };
+    }
     const items = products(task.query)[task.supplier];
     const outcome = {
       status: !items ? "search_unrecognized" : items.length ? "collected" : "no_matches",
+      ...(task.supplier === "granit" && task.query === requested && { alternativeQuery: belt }),
       products: items ?? [], durationMs: 1200, candidateCount: items?.length ?? 0,
     };
     return {
@@ -119,15 +131,37 @@ export async function checkPurchasing(context, app, version) {
       if (message.type !== "GET_BATCH_STATUS") return send(id, message, done);
       done({ ...response, requestId: message.requestId });
     };
-  }, { batch: purchasingFixture(codes, version), single: purchasingFixture([air], version) });
+  }, {
+    batch: purchasingFixture(codes, version), single: purchasingFixture([air], version),
+    released: purchasingFixture(codes, version, true),
+  });
   const button = name => page.getByRole("button", { name, exact: true });
   const filter = name => page.getByRole("combobox", { name });
   const row = code => page.locator(`tbody[data-code="${code}"]`);
+  const panel = code => row(code).getByRole("region");
   const cell = (code, site) => row(code).locator(`td[data-supplier="${site}"] button`);
   const filterRow = row(air);
   const toggle = code => row(code).locator("[data-toggle]");
-  const offer = (parent, code) => parent.locator(`details[data-offer="${code}"]`);
+  const offer = (parent, code) => parent.locator(`tbody[data-offer="${code}"]`);
   const viewport = (width, height) => page.setViewportSize({ width, height });
+  async function checkColumns(region, withSupplier) {
+    const table = region.getByRole("table");
+    const columns = ["Foto", ...(withSupplier ? ["Fornitore"] : []), "Codice", "Descrizione", "Tipo",
+      "Corrispondenza", "Disponibilità", "Prezzo", "Azioni"];
+    assert.deepEqual(await table.getByRole("columnheader").allTextContents(), columns);
+    const geometry = await table.evaluate(el => {
+      const positions = row => Array.from(row.cells, cell => Math.round(cell.getBoundingClientRect().left));
+      const rows = [...el.querySelectorAll("[data-summary]")].filter(row => row.offsetHeight);
+      return {
+        headers: positions(el.tHead.rows[0]), cells: rows.map(positions),
+        heights: rows.map(row => row.offsetHeight),
+        priceAlignment: getComputedStyle(rows[0].cells[rows[0].cells.length - 2]).textAlign,
+      };
+    });
+    for (const cells of geometry.cells) assert.deepEqual(cells, geometry.headers);
+    assert.equal(geometry.priceAlignment, "right");
+    assert.ok(geometry.heights.every(height => height >= 48 && height <= 60), JSON.stringify(geometry.heights));
+  }
   await viewport(1366, 768);
   await page.goto(app + "/");
   const totals = page.getByText("14 complete · 4 parziali · 2 errori", { exact: true });
@@ -140,16 +174,28 @@ export async function checkPurchasing(context, app, version) {
   assert.doesNotMatch(await cell(belt, "errezeta").innerText(), /€/);
   assert.match(await cell(typo, "tecnogarden").innerText(), /Esito non verificato/);
   assert.match(await cell(typo, "granit").innerText(), /Nessun risultato/);
+  assert.doesNotMatch(await toggle(air).innerText(), /4\/4/);
+  assert.equal(await toggle(blade).innerText(), blade);
+  assert.equal(await toggle(typo).innerText(), typo);
   await capture("01-matrix-1366", totals, 42);
   await toggle(air).press("Enter");
   const suggestions = filterRow.getByRole("button", { name: /suggerimenti da verificare/ });
   assert.equal(await suggestions.getAttribute("aria-expanded"), "false");
-  assert.deepEqual(await filterRow.locator("details[data-offer]:visible").evaluateAll(items => items.map(el => el.dataset.offer)),
+  assert.deepEqual(await filterRow.locator("tbody[data-offer]:visible").evaluateAll(items => items.map(el => el.dataset.offer)),
     [air, air, "310300", "992352", "GR-100", "GR-101", "GR-102"]);
-  const kramp = filterRow.locator('[data-supplier="kramp"] details[data-offer="698369"]');
+  const kramp = filterRow.locator('tbody[data-supplier="kramp"][data-offer="698369"]');
   assert.match(await kramp.innerText(), /Tipo non verificato/);
-  await viewport(1440, 900);
-  await capture("02-comparison-1440", filterRow);
+  const missingNet = offer(filterRow, "GR-100").locator("[data-summary]");
+  assert.ok(await missingNet.getByRole("cell", { name: "Disponibile", exact: true }).isVisible());
+  assert.ok(await missingNet.getByRole("cell", { name: "Prezzo non rilevato", exact: true }).isVisible());
+  const discontinued = offer(filterRow, "GR-102").locator('[data-stock="unavailable"]');
+  assert.equal(await discontinued.innerText(), "Non più fornibile");
+  assert.match(await panel(air).getByRole("heading").innerText(), /7 offerte · 9 suggerimenti/);
+  for (const [width, height] of [[1280, 800], [1366, 768], [1536, 864], [1920, 1080], [1440, 900]]) {
+    await viewport(width, height);
+    await capture("02-comparison-" + width, filterRow);
+    await checkColumns(panel(air), true);
+  }
   const product = filterRow.getByRole("link", { name: /Apri prodotto su Tecno Garden · 310300/ });
   assert.equal(await product.getAttribute("target"), "_blank");
   assert.match(await product.getAttribute("rel"), /noreferrer/);
@@ -159,23 +205,39 @@ export async function checkPurchasing(context, app, version) {
   const copied = page.getByText("Copiato", { exact: true });
   await copied.waitFor();
   assert.ok(await copied.evaluate(el => el.clientHeight < 40));
-  assert.ok(!await alternative.evaluate(el => el.open));
+  assert.equal(await alternative.getAttribute("data-open"), "false");
+  // Intercept the new tab's first request before opening the synthetic product.
+  const url = await product.getAttribute("href");
+  const stub = route => route.fulfill({ contentType: "text/html", body: "<title>Articolo di prova</title>" });
+  await context.route(url, stub);
+  const [popup] = await Promise.all([page.waitForEvent("popup"), product.click()]);
+  assert.equal(await popup.title(), "Articolo di prova");
+  await popup.close();
+  await context.unroute(url, stub);
+  assert.equal(await alternative.getAttribute("data-open"), "false");
   await button("Copia codice cercato " + typo).click();
   assert.equal(await page.evaluate(() => navigator.clipboard.readText()), typo);
   await page.getByText("Copiato", { exact: true }).first().waitFor({ state: "hidden" });
   await suggestions.click();
   const pack = offer(filterRow, "4216");
   assert.match(await pack.innerText(), /20,64\s€/);
+  assert.equal(await pack.getAttribute("data-match"), "uncertain");
+  await checkColumns(panel(air), true);
   await filter("Ordina per").selectOption("asc");
   assert.equal(await suggestions.getAttribute("aria-expanded"), "true");
-  assert.match(await filterRow.locator("details[data-offer]").first().innerText(), /Kramp/);
+  assert.match(await filterRow.locator("tbody[data-offer]").first().innerText(), /Kramp/);
   await filter("Ordina per").selectOption("relevance");
   await suggestions.click();
-  await alternative.locator("summary").press("Enter");
+  await filter("Corrispondenza").selectOption("uncertain");
+  assert.equal(await filterRow.locator("[data-offer]:visible").count(), 9);
+  assert.doesNotMatch(await filterRow.innerText(), /Solo suggerimenti/);
+  await button("Azzera filtri").click();
+  assert.equal(await suggestions.getAttribute("aria-expanded"), "false");
+  await alternative.locator("[data-expand]").press("Enter");
   await capture("03-commercial-details", alternative, 150);
   assert.match(await alternative.innerText(), /ADATTABILE[\s\S]*6,34\s€[\s\S]*1,60\s€/);
-  await alternative.locator("summary").press("Enter");
-  await offer(filterRow, "GR-100").locator("summary").click();
+  await alternative.locator("[data-expand]").press("Enter");
+  await offer(filterRow, "GR-100").locator("[data-summary]").click();
   await capture("04-granit-prices", filterRow);
   assert.match(await filterRow.getByRole("link", { name: "Apri risultati su Granit · GR-100" }).getAttribute("href"), /search\?q=698369/);
   assert.match(await filterRow.getByRole("link", { name: /Apri prodotto su Granit Parts · GR-101/ }).getAttribute("href"), /product\/fixture/);
@@ -183,7 +245,7 @@ export async function checkPurchasing(context, app, version) {
   const suggestionsOnly = filterRow.getByRole("button", { name: "2 suggerimenti da verificare" });
   assert.equal(await suggestionsOnly.getAttribute("aria-expanded"), "false");
   await suggestionsOnly.click();
-  assert.ok(await filterRow.locator('[data-supplier="errezeta"] details[data-offer="BS698369"]').isVisible());
+  assert.ok(await filterRow.locator('tbody[data-supplier="errezeta"][data-offer="BS698369"]').isVisible());
   await viewport(1920, 1080);
   await capture("05-supplier-1920", filterRow);
   await button("Confronto").click();
@@ -195,7 +257,7 @@ export async function checkPurchasing(context, app, version) {
   ]) {
     assert.ok(await item.isVisible());
     assert.equal(await item.getAttribute("data-match"), kind);
-    const summary = item.locator("summary");
+    const summary = item.locator("[data-summary]");
     assert.ok(await summary.getByText("Disponibile", { exact: true }).isVisible());
     await summary.click();
     assert.ok(await item.getByText(stock, { exact: true }).isVisible());
@@ -203,7 +265,7 @@ export async function checkPurchasing(context, app, version) {
   }
   await filter("Tipo di articolo").selectOption("aftermarket");
   await page.getByLabel("Solo con prezzo").check();
-  assert.equal(await page.locator("details[data-offer]:visible").count(), 1);
+  assert.equal(await page.locator("tbody[data-offer]:visible").count(), 1);
   assert.ok(await totals.isVisible());
   await viewport(1366, 768);
   await capture("06-filtered", totals, 42);
@@ -213,13 +275,13 @@ export async function checkPurchasing(context, app, version) {
   await button("Azzera filtri").click();
   await toggle(air).click();
   await toggle(typo).click();
-  assert.equal(await row(typo).locator('details[data-match="uncertain"]:visible').count(), 3);
+  assert.equal(await row(typo).locator('tbody[data-match="uncertain"]:visible').count(), 3);
   assert.match(await row(typo).innerText(), /Compatibilità con 182004340\/10 da verificare/);
   await capture("07-uncertain-and-error", row(typo));
   await toggle(typo).click();
   await cell(belt, "kramp").click();
   const beltOffer = offer(row(belt), "K13506");
-  await beltOffer.locator("summary").click();
+  await beltOffer.locator("[data-summary]").click();
   assert.match(await beltOffer.innerText(), /35061508\/0, 135061508\/0, 35065701\/0/);
   await page.evaluate(() => Object.defineProperty(navigator, "clipboard", { value: undefined }));
   await button("Copia codice articolo K13506").click();
@@ -228,21 +290,121 @@ export async function checkPurchasing(context, app, version) {
   await viewport(390, 844);
   await capture("08-mobile-matrix", filterRow, 8);
   await capture("09-mobile-details", beltOffer);
+  await cell(typo, "granit").click();
+  assert.match(await panel(typo).innerText(), /Nessun risultato/);
+  assert.doesNotMatch(await panel(typo).textContent(), /Tecno Garden|Errezeta|Kramp|Fuori filtro/);
+  assert.equal(await panel(typo).locator("[data-offer]").count(), 0);
+  await cell(typo, "tecnogarden").click();
+  await panel(typo).getByRole("link", { name: "Apri Tecno Garden" }).waitFor();
+  assert.doesNotMatch(await panel(typo).textContent(), /Granit|Errezeta|Kramp|Nessuna offerta con questi filtri/);
+  await capture("13-mobile-supplier-error", row(typo));
+  await cell(typo, "tecnogarden").click();
+  assert.equal(await panel(typo).count(), 0);
+  await cell(belt, "kramp").click();
+  await viewport(1440, 900);
+  const details = panel(requested);
+  const technical = details.getByText("Dettagli tecnici", { exact: true });
+  await cell(requested, "tecnogarden").press("Enter");
+  assert.match(await details.innerText(), /Tecno Garden[\s\S]+Corrispondenza/);
+  assert.deepEqual(await details.locator("[data-offer]").evaluateAll(items =>
+    items.map(el => [el.dataset.offer, el.dataset.match])),
+    [[requested, "exact_reference"], ["520232", "supplier_declared_compatibility"]]);
+  assert.match(await details.innerText(), /16,28\s€[\s\S]+13,95\s€/);
+  assert.doesNotMatch(await details.textContent(), /Granit|Errezeta|Kramp|35061508/);
+  assert.equal(await details.locator("[data-outcome]").count(), 0);
+  await checkColumns(details, false);
+  assert.deepEqual(await details.locator("[data-summary]").evaluateAll(rows =>
+    rows.map(row => [row.cells[3].innerText, row.cells[4].innerText])),
+    [["Originale", "Esatto"], ["Aftermarket", "Compatibile"]]);
+  assert.equal(await details.getByRole("heading").count(), 1);
+  await capture("14-tecno-only", row(requested));
+  const original = offer(details, requested);
+  const compatible = offer(details, "520232");
+  await original.getByRole("rowheader").click();
+  await compatible.getByRole("button", { name: /Mostra dettagli/ }).press("Enter");
+  assert.equal(await details.locator('[data-offer][data-open="true"]').count(), 2);
+  assert.match(await compatible.innerText(), /Compatibilità dichiarata dal fornitore/);
+  await filter("Ordina per").selectOption("desc");
+  await compatible.getByRole("button", { name: /Nascondi dettagli/ }).press("Space");
+  assert.equal(await original.getAttribute("data-open"), "true");
+  assert.equal(await compatible.getAttribute("data-open"), "false");
+  assert.equal(await cell(requested, "tecnogarden").getAttribute("aria-expanded"), "true");
+  await original.getByRole("rowheader").click();
+  await button("Azzera filtri").click();
+  await cell(requested, "errezeta").click();
+  assert.equal(await details.locator('[data-match="uncertain"]:visible').count(), 1);
+  assert.match(await details.getByRole("heading").innerText(), /1 suggerimento/);
+  assert.equal(await details.getByText(/Compatibilità con 35061504/).count(), 1);
+  assert.equal(await details.getByText(/Riferimenti produttore non indicati/).count(), 1);
+  assert.ok(await details.getByRole("cell", { name: "Da verificare", exact: true }).isVisible());
+  assert.ok(await cell(requested, "errezeta").evaluate(button => {
+    const { left, bottom } = button.parentElement.getBoundingClientRect();
+    return document.elementFromPoint(left + 3, bottom - 3)?.closest("button") === button;
+  }));
+  await technical.click();
+  assert.match(await details.innerText(), /Esito tecnico/);
+  assert.doesNotMatch(await details.textContent(), /Granit|Tecno Garden|Kramp|35061508/);
+  await technical.click();
+  await capture("15-errezeta-only", row(requested));
+  await filter("Ordina per").selectOption("asc");
+  await filter("Corrispondenza").selectOption("exact_reference");
+  assert.match(await details.innerText(), /Errezeta Garden[\s\S]+Nessuna offerta con questi filtri/);
+  assert.doesNotMatch(await details.textContent(), /Granit|Tecno Garden|Kramp/);
+  await button("Azzera filtri").click();
+  await button("Fornitore").click();
+  assert.equal(await details.locator("[data-offer]").count(), 1);
+  await cell(requested, "granit").click();
+  assert.match(await details.innerText(), /Nessun risultato per 35061504\. Granit suggerisce 35061508/);
+  assert.doesNotMatch(await details.innerText(), /ha mostrato i risultati|Esito tecnico|Tecno Garden|Errezeta|Kramp/);
+  assert.equal(await details.locator('[data-match="uncertain"]:visible').count(), 2);
+  await capture("16-granit-alternative", row(requested));
+  await technical.click();
+  assert.match(await details.innerText(), /codice alternativo 35061508 .*35061504/);
+  await details.getByRole("button", { name: "Torna al confronto" }).click();
+  assert.equal(await details.locator("[data-offer]").count(), 6);
+  assert.match(await details.innerText(), /Granit suggerisce 35061508/);
+  assert.doesNotMatch(await details.innerText(), /ha mostrato i risultati/);
+  await button("Confronto").click();
+  await cell(requested, "kramp").click();
+  await toggle(requested).press("Enter");
+  assert.equal(await details.locator("[data-offer]").count(), 6);
+  await details.getByRole("button", { name: "Chiudi" }).click();
+  assert.equal(await details.count(), 0);
+  assert.ok(await toggle(requested).evaluate(el => el === document.activeElement));
   assert.deepEqual(await page.evaluate(n => window.testMessages.slice(n), before), []);
   assert.equal(await page.locator("summary :is(button,a),button :is(button,a)").count(), 0);
   await page.goto(app + "/?fixture#single");
   await page.getByText("4 di 4 ricerche concluse").waitFor();
-  assert.equal(await page.locator("tbody").count(), 0);
+  assert.equal(await page.locator("tbody[data-code]").count(), 0);
   await button("Fornitore").click();
   await filter("Filtra per fornitore").selectOption("kramp");
   await button("Confronto").click();
-  assert.equal(await page.locator("details[data-offer]:visible").count(), 2);
+  assert.equal(await page.locator("tbody[data-offer]:visible").count(), 2);
   await viewport(1024, 768);
   await capture("10-laptop", page.getByText("4 di 4 ricerche concluse"));
   await viewport(1440, 900);
   await button("Azzera filtri").click();
   await capture("11-single", page.getByText("4 di 4 ricerche concluse"));
+  await page.goto(app + "/?fixture=released#released");
+  const stopped = page.getByText("20 di 20 · 4 non avviate", { exact: true });
+  await stopped.waitFor();
+  const messageCount = await page.evaluate(() => window.testMessages.length);
+  assert.match(await page.getByRole("status").filter({ has: stopped }).innerText(), /1 da verificare/);
+  assert.match(await cell(air, "kramp").innerText(), /Controllo scheda perso/);
+  assert.match(await cell(air, "tecnogarden").innerText(), /4,06\s€/);
+  for (const code of codes.slice(1)) {
+    assert.match(await cell(code, "kramp").innerText(), /Non avviata/);
+    assert.match(await toggle(code).innerText(), /3\/4 fornitori/);
+  }
+  await cell(typo, "kramp").click();
+  assert.match(await row(typo).innerText(), /fermata sul codice 698369/);
+  assert.doesNotMatch(await panel(typo).textContent(), /Granit|Errezeta|Tecno Garden|Solo suggerimenti/);
+  await cell(air, "kramp").click();
+  assert.match(await filterRow.innerText(), /Chrome ha perso il controllo della scheda Kramp/);
+  assert.match(await filterRow.innerText(), /riprova solo con Kramp/);
+  await capture("12-kramp-released", stopped);
+  assert.deepEqual(await page.evaluate(n => window.testMessages.slice(n), messageCount), []);
   assert.deepEqual(errors, []);
   await page.close();
-  console.log("PASS purchasing matrix, exact and compatible offers, copy and fallback, filters, links, suggestions, single and responsive views");
+  console.log("PASS purchasing matrix, aligned offer columns, supplier isolation, inline details, filters, exact and compatible offers, copy, links, suggestions, single and responsive views");
 }

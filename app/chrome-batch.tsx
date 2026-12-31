@@ -2,7 +2,8 @@ import { useEffect, useState } from "react";
 import { pilotMode } from "@/lib/app-mode";
 import { batchCounts, retryableLogins, RUN_LIMIT_MS, unfinished, type ChromeBatchView } from "@/lib/extension/batch-protocol";
 import { BatchUnavailableError, chromeBatch, discoverChromeExtension } from "@/lib/extension/client";
-import { isRequestId } from "@/lib/extension/protocol";
+import { isRecord, isRequestId } from "@/lib/extension/protocol";
+import { isValidPartNumber } from "@/lib/search-input";
 import { atLeastVersion, LOGIN_RETRY_VERSION, SUPPLIERS } from "@/lib/providers/capabilities";
 import { SearchResults } from "./search-results";
 import type { ResultSupplierId } from "@/lib/suppliers/types";
@@ -198,6 +199,13 @@ export function ChromeBatchResults({ batch, version, changing, disconnected, cha
     return () => clearTimeout(timer);
   }, [deadline]);
   const retries = !expired && atLeastVersion(version, LOGIN_RETRY_VERSION) ? retryableLogins(batch) : [];
+  // Keep the alternate code from the validated batch instead of parsing the supplier message.
+  const tasks = batch.tasks.map(task => {
+    if (task.supplier !== "granit" || task.result?.status !== "partial" ||
+        !isRecord(task.reply) || !isRecord(task.reply.outcome)) return task;
+    const { alternativeQuery } = task.reply.outcome;
+    return isValidPartNumber(alternativeQuery) ? { ...task, alternativeQuery } : task;
+  });
   const paused = batch.suppliers.flatMap(site => {
     const codes = batch.tasks.filter(t => t.supplier === site && t.state === "suspended").map(t => t.query);
     return codes.length ? [{ site, codes }] : [];
@@ -221,7 +229,7 @@ export function ChromeBatchResults({ batch, version, changing, disconnected, cha
     storage_error: "Salvataggio non riuscito. Controlla i risultati prima di ricaricare la pagina. Nessuna ripresa automatica.",
   };
   return (
-    <SearchResults provider="Chrome" partNumbers={batch.partNumbers} tasks={batch.tasks}
+    <SearchResults provider="Chrome" partNumbers={batch.partNumbers} tasks={tasks}
       status={status}
       pause={waiting ? "waiting" : resume && !resumeBlocked ? "ready" : undefined}
       progressNote={batch.executionMode === "separate" ? "Finestra separata" : undefined}

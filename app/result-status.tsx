@@ -1,5 +1,5 @@
 import { METHODS, SUPPLIERS } from "@/lib/providers/capabilities";
-import { confirmedEmpty, groupOffers, matchSummary, permissionDenied } from "@/lib/providers/outcomes";
+import { confirmedEmpty, permissionDenied } from "@/lib/providers/outcomes";
 import type { DisplaySupplierLookupResult, LookupDiagnosticCode, LookupPhaseName } from "@/lib/suppliers/types";
 import styles from "./page.module.css";
 
@@ -51,26 +51,21 @@ const DIAGNOSTIC_LABELS: Record<LookupDiagnosticCode, string> = {
   lookup_timeout: "Limite di tempo raggiunto",
 };
 
-export function SupplierStatus({ supplierResult, visible }: { supplierResult: DisplaySupplierLookupResult; visible: number }) {
-  const groups = groupOffers([supplierResult]);
-  const chromeLookup = supplierResult.run?.method === "chrome_extension";
-  const manualSupplier = SUPPLIERS[supplierResult.supplier];
-  const showManualLink = chromeLookup && ["login_required", "access_unverified", "access_blocked",
-    "navigation_error", "extraction_error"].includes(supplierResult.status);
-  const label = permissionDenied(supplierResult) ? "Permesso Chrome richiesto"
-    : supplierResult.status === "success" && visible < supplierResult.offers.length ? `${visible} di ${supplierResult.offers.length} offerte`
-    : supplierResult.status === "success" && supplierResult.offers.length ? matchSummary(groups)
-    : supplierResult.status === "no_matches" && !confirmedEmpty(supplierResult) ? "Nessuna offerta pertinente verificata" : STATUS_LABELS[supplierResult.status];
-  const compact = chromeLookup || supplierResult.run?.method === "deterministic";
-  const foldMetadata = compact && (supplierResult.offers.length > 0 || supplierResult.status === "extraction_error" || supplierResult.status === "no_matches");
-  const metadata = supplierResult.run && (
+function statusLabel(result: DisplaySupplierLookupResult) {
+  if (permissionDenied(result)) return "Permesso Chrome richiesto";
+  if (result.status === "no_matches" && !confirmedEmpty(result)) return "Nessuna offerta pertinente verificata";
+  return STATUS_LABELS[result.status];
+}
+
+function RunMetadata({ supplierResult }: { supplierResult: DisplaySupplierLookupResult }) {
+  return (
     <div className={styles.runMetadata}>
-      <span>Metodo: {METHODS[supplierResult.run.method].label}</span>
-      {supplierResult.run.model && <span>Modello: {supplierResult.run.model}</span>}
-      <span>Tempo: {(supplierResult.run.durationMs / 1000).toFixed(1)} s</span>
-      {supplierResult.run.method === "agent" && <span>Chiamate API: {supplierResult.run.apiCalls ?? 0}</span>}
-      {supplierResult.run.method === "agent" && <span>Token: {(supplierResult.run.inputTokens ?? 0) + (supplierResult.run.outputTokens ?? 0)}</span>}
-      {supplierResult.run.phases?.map((phase) => (
+      {supplierResult.run && <span>Metodo: {METHODS[supplierResult.run.method].label}</span>}
+      {supplierResult.run?.model && <span>Modello: {supplierResult.run.model}</span>}
+      {supplierResult.run && <span>Tempo: {(supplierResult.run.durationMs / 1000).toFixed(1)} s</span>}
+      {supplierResult.run?.method === "agent" && <span>Chiamate API: {supplierResult.run.apiCalls ?? 0}</span>}
+      {supplierResult.run?.method === "agent" && <span>Token: {(supplierResult.run.inputTokens ?? 0) + (supplierResult.run.outputTokens ?? 0)}</span>}
+      {supplierResult.run?.phases?.map((phase) => (
         <span key={`${phase.name}-${phase.durationMs}`}>
           {PHASE_LABELS[phase.name]}: {(phase.durationMs / 1000).toFixed(1)} s
           {phase.itemCount === undefined ? "" : ` (${phase.itemCount})`}
@@ -84,22 +79,45 @@ export function SupplierStatus({ supplierResult, visible }: { supplierResult: Di
       ))}
     </div>
   );
-  return (
-    <div>
-      <div className={`${styles.supplierStatus} ${styles[supplierResult.status]}`} data-outcome={supplierResult.status}>
-        <strong>{supplierResult.supplierName}: {label}</strong>
-        {supplierResult.message && <span>{supplierResult.message}</span>}
-        {showManualLink && (
-          <a href={manualSupplier.url} target="_blank" rel="noopener noreferrer">Apri {manualSupplier.name}</a>
-        )}
-        {foldMetadata && (
-          <details className={styles.technicalDetails}>
-            <summary>Dettagli tecnici</summary>
-            {metadata}
-          </details>
-        )}
-      </div>
-      {!foldMetadata && metadata}
-    </div>
-  );
+}
+
+export function TechnicalDetails({ results }: { results: DisplaySupplierLookupResult[] }) {
+  if (!results.length) return null;
+  return <details className={styles.technicalDetails}>
+    <summary>Dettagli tecnici</summary>
+    {results.map(result => <div key={result.supplier}>
+      <strong>{result.supplierName} · {statusLabel(result)}</strong>
+      {result.message && <p>{result.message}</p>}
+      <RunMetadata supplierResult={result} />
+    </div>)}
+  </details>;
+}
+
+function partialNote(result: DisplaySupplierLookupResult, alternativeQuery?: string) {
+  if (result.supplier !== "granit") return "Verifica i dati mancanti sul portale.";
+  const missing = result.offers.filter(offer => offer.incompleteFields.includes("customerPrice")).length;
+  const alternative = alternativeQuery && `Nessun risultato per ${result.query}. Granit suggerisce ${alternativeQuery}.`;
+  const price = missing && `Prezzo netto non rilevato per ${missing} ${missing === 1 ? "offerta" : "offerte"}.`;
+  return [alternative, price].filter(Boolean).join(" ") || "Verifica i riferimenti e i dati sul portale.";
+}
+
+export function SupplierStatus({ supplierResult, alternativeQuery, focused }: {
+  supplierResult: DisplaySupplierLookupResult; alternativeQuery?: string; focused: boolean;
+}) {
+  const chromeLookup = supplierResult.run?.method === "chrome_extension";
+  const manualSupplier = SUPPLIERS[supplierResult.supplier];
+  const krampTabReleased = chromeLookup && supplierResult.supplier === "kramp" &&
+    supplierResult.diagnostics?.some(d => d.code === "extension_tab_released");
+  const showManualLink = chromeLookup && ["login_required", "access_unverified", "access_blocked",
+    "navigation_error", "extraction_error"].includes(supplierResult.status);
+  const message = supplierResult.status === "partial" ? partialNote(supplierResult, alternativeQuery)
+    : confirmedEmpty(supplierResult) ? undefined : supplierResult.message;
+  return <div className={`${styles.supplierStatus} ${styles[supplierResult.status]}`} data-outcome={supplierResult.status}>
+    <strong>{!focused && supplierResult.supplierName + ": "}{statusLabel(supplierResult)}</strong>
+    {message && <span>{message}{krampTabReleased &&
+      " A ricerca terminata, verifica l’accesso e riprova solo con Kramp. Lascia la scheda Kramp in secondo piano. Una nuova ricerca sostituisce i risultati."}</span>}
+    {showManualLink && (
+      <a href={manualSupplier.url} target="_blank" rel="noopener noreferrer">Apri {manualSupplier.name}</a>
+    )}
+  </div>;
 }
