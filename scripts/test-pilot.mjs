@@ -4,6 +4,7 @@ import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { chromium } from "playwright";
+import { checkPurchasing } from "./test-comparison.mjs";
 import { pilotOrigin } from "../extension/scripts/origins.mjs";
 import { CHROME_EXTENSION_ID, EXTENSION_PROTOCOL_VERSION } from "../lib/extension/config.ts";
 import { batchReply, batchTasks, readBatch, unchangedReply } from "../lib/extension/batch-protocol.ts";
@@ -20,7 +21,8 @@ for (const api of ["auth-sessions", "search", "batch-search"]) {
   const trace = await readFile(join(build, "server/app/api", api, "route.js.nft.json"), "utf8");
   assert.doesNotMatch(trace, /node_modules\/(playwright|openai)/i);
 }
-const { version } = JSON.parse(await readFile("extension/package.json", "utf8"));
+const version = process.env.PILOT_TEST_EXTENSION_VERSION ?? JSON.parse(await readFile("extension/package.json", "utf8")).version;
+assert.match(version, /^\d+\.\d+\.\d+$/);
 const { version: appVersion } = JSON.parse(await readFile("package.json", "utf8"));
 const zip = resolve("dist", "ricambi-chiari-extension-" + version + ".zip");
 const folder = await mkdtemp(join(tmpdir(), "ricambi-hosted-"));
@@ -75,7 +77,7 @@ async function checkComparison(page) {
   await page.getByText("Granit in pausa.", { exact: true }).waitFor();
   const resume = page.getByRole("button", { name: "Riprendi ricerca" });
   assert.equal(await resume.count(), 0);
-  assert.match(await page.locator('summary [data-state="suspended"]').innerText(), /attendi/);
+  assert.match(await page.locator('tbody [data-state="suspended"]').innerText(), /attendi/);
   await page.evaluate(() => { window.disconnected = true; });
   const reconnect = page.getByRole("button", { name: "Riconnetti ricerca" });
   await reconnect.waitFor();
@@ -83,22 +85,27 @@ async function checkComparison(page) {
   await page.evaluate(() => { window.disconnected = false; });
   await reconnect.click();
   await page.getByText("Granit in pausa.", { exact: true }).waitFor();
+  const mixed = page.locator(`tbody[data-code="${reference}"]`);
+  await mixed.locator("[data-toggle]").press("Enter");
+  const suggestions = mixed.getByRole("button", { name: /suggerimento da verificare/ });
+  assert.equal(await suggestions.getAttribute("aria-expanded"), "false");
+  await suggestions.click();
   await page.evaluate(() => { window.finished = true; });
   await resume.waitFor();
+  assert.equal(await suggestions.getAttribute("aria-expanded"), "true");
+  assert.ok(await mixed.locator('[data-match="uncertain"]').isVisible());
   assert.ok(await resume.isDisabled());
   assert.doesNotMatch(await page.locator("body").innerText(), /attendi la fine|avviare una nuova ricerca/i);
-  const row = page.locator(`details[data-code="${typo}"]`);
+  const row = page.locator(`tbody[data-code="${typo}"]`);
   assert.match(await row.innerText(), /Finora solo suggerimenti/);
-  assert.match(await row.locator("summary [data-suggested]").innerText(), /1 suggerimento/);
-  await row.locator(":scope > summary").press("Enter");
+  assert.match(await row.locator("[data-suggested]").innerText(), /1 da verificare/);
+  await row.locator("[data-toggle]").press("Enter");
   await row.getByRole("link", { name: "Apri Tecno Garden" }).waitFor();
   assert.match(await row.innerText(), /Esito non verificato/);
   assert.equal(await row.locator('[data-match="uncertain"]').count(), 1);
   assert.ok(await row.locator("details[data-offer] summary").getByText("Rif. produttore · " + reference, { exact: true }).isVisible());
-  const mixed = page.locator(`details[data-code="${reference}"]`);
-  await mixed.locator(":scope > summary").press("Enter");
   assert.deepEqual(await mixed.locator("[data-match]").evaluateAll(nodes => nodes.map(n => n.dataset.match)),
-    ["exact_reference", "uncertain", "supplier_declared_compatibility"]);
+    ["exact_reference", "supplier_declared_compatibility", "uncertain"]);
   await page.setViewportSize({ width: 390, height: 840 });
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   await page.clock.fastForward(30 * 60_000 + 1000);
@@ -187,6 +194,7 @@ async function fixture(installed) {
       await page.waitForFunction(() => sessionStorage.getItem("ricambi.chrome.batch") === null);
       assert.deepEqual(await page.locator("main").getByRole("alert").allTextContents(), []);
       await checkComparison(page);
+      await checkPurchasing(context, app, version);
       console.log("PASS unchanged ZIP, real HTTPS handshake, permission gate, Granit mode, limit, clipboard, rejected origins, disconnect and reload");
     } else {
       await page.evaluate(() => Object.defineProperty(navigator, "clipboard", { value: undefined }));

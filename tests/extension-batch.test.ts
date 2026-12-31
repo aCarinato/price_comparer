@@ -45,7 +45,8 @@ function fixture(concurrency = 4, windows?: ExecutionWindows, limit: 10 | 40 = 1
       stored = structuredClone(run);
     },
     schedule: (ms?: number) => { timer = ms; },
-    lookup: (task: BatchTask, windowId: number, signal: AbortSignal, openerTabId: number) => {
+    lookup: (task: BatchTask, windowId: number, signal: AbortSignal, openerTabId: number, multipleCodes: boolean) => {
+      assert.equal(multipleCodes, stored!.batch.partNumbers.length > 1);
       assert.equal(openerTabId, stored?.execution?.progressTabId ?? owner.tabId);
       assert.equal(windowId, stored?.execution?.windowId ?? owner.windowId);
       assert.equal(stored?.batch.tasks.find(t => t.id === task.id)?.state, "running");
@@ -416,7 +417,46 @@ test("two, five and ten codes run once per supplier with an independent paced Gr
   }
 });
 
-test("a user-selected tab or a retained Granit tab pauses only unstarted Granit work until explicit resume", async () => {
+test("Granit rechecks a transient foreground change without resubmitting previous codes", async () => {
+  const { f, windows, closed } = executionFixture();
+  await f.start({ ...granitBatch, suppliers: ["granit"] });
+  await f.advance();
+  await f.finish("granit");
+  const first = f.batch.tasks[0];
+  windows.canStartForeground = async () => false;
+  await f.advance();
+  assert.equal(f.timer, 1000);
+  assert.equal(f.batch.tasks[1].state, "pending");
+  windows.canStartForeground = async () => true;
+  await f.advance(999);
+  assert.equal(f.calls.length, 1);
+  await f.advance(1);
+  assert.deepEqual(f.calls.map(t => t.query), codes);
+  await f.finish("granit");
+  assert.deepEqual(f.batch.tasks[0], first);
+  assert.equal(batchCounts(f.batch).completed, 2);
+  assert.deepEqual(closed, [execution]);
+});
+
+test("cancellation or window loss during the Granit recheck prevents dispatch", async () => {
+  for (const cancel of [true, false]) {
+    const { f, windows } = executionFixture();
+    const id = await f.start({ ...granitBatch, suppliers: ["granit"] });
+    await f.advance();
+    await f.finish("granit");
+    windows.canStartForeground = async () => false;
+    await f.advance();
+    assert.equal(f.timer, 1000);
+    if (cancel) await f.scheduler.control(owner, id, "CANCEL_BATCH");
+    else await f.scheduler.windowLost(id);
+    windows.canStartForeground = async () => true;
+    await f.advance(1000);
+    assert.equal(f.calls.length, 1);
+    assert.equal(f.batch.tasks[1].state, cancel ? "cancelled" : "suspended");
+  }
+});
+
+test("a user-selected tab or unverified Granit cleanup pauses only unstarted Granit work until explicit resume", async () => {
   for (const retained of [false, true]) {
     const { f, windows } = executionFixture();
     const id = await f.start({ ...granitBatch, suppliers: ["granit", "kramp"] });
@@ -429,6 +469,7 @@ test("a user-selected tab or a retained Granit tab pauses only unstarted Granit 
     await f.advance();
     assert.deepEqual([...f.active.keys()], ["kramp"]);
     await f.finish("kramp");
+    if (!retained) await f.advance(1000);
     const before = readBatch(f.batch, version)!;
     assert.deepEqual(before.tasks.map(t => t.state), ["completed", "completed", "suspended", "completed"]);
     assert.equal(before.cleanupUnverified, retained || undefined);
@@ -445,7 +486,7 @@ test("a user-selected tab or a retained Granit tab pauses only unstarted Granit 
 });
 
 test("Granit tab loss and restrictions end its queue while the other supplier finishes", async () => {
-  for (const status of ["tab_released", "tab_closed", "access_restricted"] as const) {
+  for (const status of ["tab_released", "tab_closed", "access_restricted", "access_unverified", "permission_denied"] as const) {
     const { f } = executionFixture();
     await f.start({ ...granitBatch, suppliers: ["granit", "kramp"] });
     await setImmediate();

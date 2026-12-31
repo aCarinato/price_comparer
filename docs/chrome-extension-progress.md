@@ -1083,3 +1083,11 @@ The operator's five-code run showed four paused Granit searches after 16 of 20 s
 The app now counts exact article codes, supplier-declared compatibility and suggestions separately. A title alone at Errezeta and alternative codes alone at Kramp are suggestions. Granit substitutions retain their uncertain status. Unverified Tecno Garden results prompt a manual check and retain the extraction diagnostic. A stale search ID clears silently on initial load. A lost connection during a search still prompts reconnection. While other suppliers continue, paused tasks tell the operator to wait. The resume panel then lists the unstarted searches and the deadline.
 
 Local and pilot builds, type checks, lint, 122 tests and offline browser checks passed. The pilot checks use synthetic references and the existing 0.9.4 ZIP. Publish the web app on the same protected origin to make these changes available. The supplier searches were not run against live accounts.
+
+## Purchasing comparison · app 0.10.0, 2026-12-31
+
+The [comparison view](results-comparison.md) derives representative offers, availability and groups in the web app. Exact articles and supplier-declared alternatives have separate prices. Suggestions appear as counts in the matrix. Missing customer prices, unknown stock, supplier errors and partial results remain distinct. The original nine Granit offers were unavailable for inspection. Synthetic replies verified that the interface preserves received net prices, including after a refresh.
+
+Both Next.js builds, lint, type checking, the unit suite, offline Kramp and unified browser searches, pilot route restrictions and offline pilot checks passed. The pilot rehearsals used the existing 0.9.4 and 0.9.5 ZIPs separately, with intercepted requests and synthetic supplier data. Eleven screenshots cover widths from 390 to 1920 pixels. Neither live accounts nor the production deployment were tested.
+
+Deploy only the web update on the same protected pilot origin. Keep protocol 1 and the installed extension. Refresh after completing active searches. Changes to Granit capture or timing and Tecno Garden verification remain separate work.

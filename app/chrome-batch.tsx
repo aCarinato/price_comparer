@@ -1,11 +1,11 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useState } from "react";
 import { pilotMode } from "@/lib/app-mode";
 import { batchCounts, retryableLogins, RUN_LIMIT_MS, unfinished, type ChromeBatchView } from "@/lib/extension/batch-protocol";
 import { BatchUnavailableError, chromeBatch, discoverChromeExtension } from "@/lib/extension/client";
 import { isRequestId } from "@/lib/extension/protocol";
 import { atLeastVersion, LOGIN_RETRY_VERSION, SUPPLIERS } from "@/lib/providers/capabilities";
 import { SearchResults } from "./search-results";
-import type { DisplaySupplierLookupResult, ResultSupplierId } from "@/lib/suppliers/types";
+import type { ResultSupplierId } from "@/lib/suppliers/types";
 import styles from "./page.module.css";
 
 const KEY = "ricambi.chrome.batch";
@@ -179,13 +179,12 @@ function LoginRetry({ supplier, query, changing, retry }: {
   );
 }
 
-export function ChromeBatchResults({ batch, version, changing, disconnected, change, renderResult, restricted }: {
+export function ChromeBatchResults({ batch, version, changing, disconnected, change, restricted }: {
   batch: ChromeBatchView;
   version: string;
   changing: boolean;
   disconnected: boolean;
   change: (recovery?: Recovery) => void;
-  renderResult: (result: DisplaySupplierLookupResult) => ReactNode;
   restricted: ResultSupplierId[];
 }) {
   const single = batch.partNumbers.length === 1;
@@ -238,12 +237,9 @@ export function ChromeBatchResults({ batch, version, changing, disconnected, cha
         {counts.storage_limit > 0 && "Limite di memoria raggiunto. Verifica le ricerche non salvate separatamente. "}
         {retries.length > 0 && "Per i codici con «Accesso richiesto», accedi e premi «Riprova ricerca» entro 30 minuti dall’avvio."}
       </>}
-      renderResult={(result, task) => <>
-        {renderResult(result)}
-        {retries.includes(task) && <LoginRetry key={batch.revision} supplier={SUPPLIERS[task.supplier].name}
+      renderAction={task => retries.includes(task) && <LoginRetry key={batch.revision} supplier={SUPPLIERS[task.supplier].name}
           query={task.query} changing={changing || restricted.includes(task.supplier)}
           retry={() => change({ type: "RETRY_LOGIN_TASK", taskId: task.id, sameAccount: true })} />}
-      </>}
     >
       {waiting && <div className={styles.pauseNotice} role="status">
         <strong>{paused.map(({ site }) => SUPPLIERS[site].name).join(", ")} in pausa.</strong>{" "}

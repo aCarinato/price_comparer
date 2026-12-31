@@ -66,8 +66,8 @@ function missingAllPrices(products: GranitProductSnapshot[]) {
 
 export async function collectGranit(
   query: string,
-  { windowId, openerTabId, foreground, cancellation }: {
-    windowId?: number; openerTabId?: number; foreground?: boolean; cancellation?: AbortSignal;
+  { windowId, openerTabId, foreground, cancellation, multipleCodes }: {
+    windowId?: number; openerTabId?: number; foreground?: boolean; cancellation?: AbortSignal; multipleCodes?: boolean;
   } = {},
 ): Promise<GranitLookupOutcome> {
   const startedAt = Date.now();
@@ -284,8 +284,9 @@ export async function collectGranit(
     if (missingAllPrices(products)) {
       const layout = search.commercialDiagnostic;
       console.info(`[Granit] Dati commerciali ${JSON.stringify({ productCount: products.length, layout: layout ?? null })}`);
-      // The visible results can be inspected directly once a partial lookup finishes.
-      keepResultsTab = foreground === true;
+      // Single lookups allow direct inspection. In a batch, keep the partial
+      // result and return to the progress tab through normal ownership checks.
+      keepResultsTab = foreground === true && !multipleCodes;
     }
     returnToOpener = true;
     return outcome("collected", products, search.alternativeQuery);

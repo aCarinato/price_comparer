@@ -1,20 +1,22 @@
 # Ricambi Chiari
 
-## Pilot privato Viasanti · app 0.9.1 · estensione 0.9.4
+## Pilot privato Viasanti · app 0.10.0 · protocollo 1
 
 - [Distribuzione, verifiche e ripristino](docs/viasanti-pilot-deployment.md)
 - [Guida rapida per gli operatori](docs/viasanti-guida-rapida.md)
 
 Su Vercel seleziona **Import single project** per Next.js nella radice `./`. Imposta `NEXT_PUBLIC_APP_MODE=pilot` per Production e Preview e proteggi anche il dominio di produzione prima di consentire l’accesso. L’app **Beta** usa solo Chrome e propone **Finestra separata**. Il limite è di 10 codici.
 
-L’estensione va preparata sul Mac dopo aver verificato il dominio HTTPS stabile. Sostituisci il dominio di esempio con quello reale.
+**Aggiornamento dell’interfaccia** · Pubblica solo l’app sullo stesso dominio e ricarica la pagina al termine della ricerca. L’estensione già installata resta invariata. Le versioni di app ed estensione sono indipendenti. [Regole di confronto e prove offline](docs/results-comparison.md).
+
+Per la prima installazione l’estensione va preparata sul Mac dopo aver verificato il dominio HTTPS stabile. Sostituisci il dominio di esempio con quello reale.
 
 ```bash
 npm --prefix extension ci
 PILOT_APP_ORIGIN=https://example.vercel.app npm run extension:package:pilot
 ```
 
-Distribuisci `dist/ricambi-chiari-extension-0.9.4.zip` solo dopo aver verificato l’origine stampata e completato le prove manuali. `PILOT_APP_ORIGIN` serve solo alla compilazione locale dell’estensione. Le build per localhost e per Viasanti hanno lo stesso ID e richiedono profili Chrome distinti.
+Distribuisci `dist/ricambi-chiari-extension-0.9.5.zip` solo dopo aver verificato l’origine stampata e completato le prove manuali. `PILOT_APP_ORIGIN` serve solo alla compilazione locale dell’estensione. Le build per localhost e per Viasanti hanno lo stesso ID e richiedono profili Chrome distinti.
 
 ## Sviluppo locale
 
@@ -122,11 +124,13 @@ Scegliere il metodo e i fornitori, inserire il codice e premere **Cerca offerte*
 
 ### Come leggere i risultati
 
-Il riepilogo di ogni fornitore separa tre tipi di risultato anche quando la ricerca è completata.
+Con più codici la tabella mostra il prezzo cliente dell’articolo esatto, anche se non disponibile. In assenza di un codice esatto può mostrare un compatibile dichiarato. I suggerimenti compaiono solo come conteggio. Apri un codice per confrontare i fornitori o premi una cella per vedere le offerte del singolo fornitore.
+
+**Confronto** riunisce gli articoli di tutti i fornitori per tipo di corrispondenza. **Fornitore** li suddivide prima per portale. Filtri e ordinamento agiscono sulle offerte già ricevute. **Azzera filtri** ripristina la rilevanza e tutte le offerte. I conteggi della ricerca restano invariati e separano gli esiti completi da quelli parziali.
 
 - **Codice articolo esatto** indica che il codice articolo coincide con quello cercato, inclusi prefissi e suffissi.
 - **Compatibilità dichiarata dal fornitore** indica che il codice completo compare tra i riferimenti originali o compatibili del prodotto.
-- **Suggerimento · da verificare** indica che manca una conferma per quel codice. Controlla i riferimenti prima di ordinare. Un codice nel titolo, un codice alternativo di Kramp o una sostituzione proposta da Granit restano suggerimenti senza una conferma separata.
+- **Da verificare** indica che manca una conferma per quel codice. Controlla i riferimenti prima di ordinare. Un codice nel titolo, un codice alternativo di Kramp o una sostituzione proposta da Granit restano suggerimenti senza una conferma separata.
 
 **Originale** e **Aftermarket** descrivono il tipo di articolo. Verifica sempre anche la corrispondenza. Se vedi **Solo suggerimenti**, ricontrolla il codice inserito, in particolare la parte dopo la barra. Per esempio, `182004340/1` e `182004340/10` restano due ricerche distinte.
 
@@ -134,7 +138,7 @@ Il riepilogo di ogni fornitore separa tre tipi di risultato anche quando la rice
 
 ### Estensione Chrome locale
 
-Il pilot **0.9.4** confronta i fornitori in parallelo anche per un solo codice. Scegli **Chrome Extension** e usa **Abilita** per concedere il permesso ai singoli siti. **Sito abilitato** indica solo il permesso Chrome. Le sessioni di Playwright restano separate.
+Il pilot **0.9.5** confronta i fornitori in parallelo anche per un solo codice. Scegli **Chrome Extension** e usa **Abilita** per concedere il permesso ai singoli siti. **Sito abilitato** indica solo il permesso Chrome. Le sessioni di Playwright restano separate.
 
 Quando scegli Chrome Extension o selezioni un fornitore abilitato, l’estensione controlla l’accesso in una scheda temporanea. La verifica apre la pagina iniziale del portale senza inviare codici prodotto. Dopo **Abilita**, premi **Verifica**. Durante il controllo compare **Verifica in corso…**.
 
@@ -144,7 +148,7 @@ La scheda di ogni fornitore mostra l’ultimo esito, l’ora e la sua origine (*
 - **Non connesso** indica che il portale ha richiesto il login. Premi **Accedi**, usa lo stesso account nello stesso profilo Chrome e poi premi **Ricontrolla**. Per aggiornare un risultato precedente usa **Riprova ricerca**.
 - **Esito incerto** indica che il portale non ha dato una risposta chiara. Ad esempio, il catalogo pubblico di Tecno Garden da solo non conferma l’accesso. Puoi usare **Apri sito** e poi **Ricontrolla**. Se appare **Accesso bloccato**, fermati e controlla il portale. Deseleziona il fornitore per proseguire con gli altri.
 
-Scegli **Finestra attuale** (predefinita) oppure **Finestra separata** anche con un codice. Premi **Cerca offerte**. Per un codice con più fornitori, scegli il nome di un fornitore per filtrare le offerte o **Tutti** per confrontarle. Apri una riga per vedere immagine, riferimenti, prezzi, IVA, confezione e link al portale. **Dettagli tecnici** mostra tempi e diagnostica delle ricerche con offerte.
+Scegli **Finestra attuale** (predefinita) oppure **Finestra separata** anche con un codice. Premi **Cerca offerte**. Per un codice con più fornitori, scegli il nome di un fornitore per filtrare le offerte o **Tutti i fornitori** per confrontarle. Apri una riga per vedere immagine, riferimenti, prezzi, IVA, confezione e link al portale. **Dettagli tecnici** mostra tempi e diagnostica delle ricerche con offerte.
 
 Per più codici, inserisci da 2 a 10 codici distinti e premi **Cerca N codici**. Se hai selezionato Granit, scegli prima **Finestra separata**. Ogni fornitore procede in autonomia, una ricerca per volta. Con cinque codici e quattro fornitori vedrai 20 ricerche. Apri un codice per consultare le offerte già disponibili. **Annulla ricerca** o **Annulla batch** ferma le ricerche in corso e in attesa, conservando i risultati già ricevuti.
 
@@ -152,9 +156,11 @@ La finestra separata usa lo stesso profilo. Lascia che l’estensione gestisca l
 
 **Batch Granit sperimentale.** Mantieni visibile la finestra separata senza ridurla a icona. Chrome seleziona una nuova scheda Granit per ciascun codice e torna alla scheda di avanzamento tra una ricerca e l’altra. Durante la prova la finestra separata è tornata in primo piano a ogni nuova ricerca, interrompendo il lavoro nella finestra principale. Gli altri fornitori lavorano in background.
 
-Il pilot **0.9.4** attende fino a 12 secondi dalla comparsa dei risultati Granit se mancano prezzi netti attesi o disponibilità. Le offerte **da richiedere** o **non più fornibile** possono essere senza prezzo. Il riepilogo indica quante ricerche completate hanno restituito risultati parziali. Apri il codice per vedere quante offerte Granit sono rimaste senza prezzo netto.
+Il pilot **0.9.5** attende fino a 12 secondi dalla comparsa dei risultati Granit se mancano prezzi netti attesi o disponibilità. Le offerte **da richiedere** o **non più fornibile** possono essere senza prezzo. Il riepilogo indica quante ricerche completate hanno restituito risultati parziali. Apri il codice per vedere quante offerte Granit sono rimaste senza prezzo netto.
 
-Se mancano tutti i prezzi attesi, la scheda Granit resta aperta. L’estensione sospende le ricerche Granit rimanenti se non può confermare la chiusura della scheda precedente o se la finestra è ridotta a icona o la scheda di avanzamento non è attiva. Con **In pausa · attendi**, lascia terminare le altre ricerche. Quando compare **Da riprendere**, controlla i prezzi nelle eventuali schede Granit rimaste aperte e chiudile. Verifica gli account e premi **Riprendi ricerca** entro l’orario indicato. Per aggiornare un risultato parziale già acquisito, salva i dati che ti servono e avvia una nuova ricerca. [Esiti delle prove e procedura di verifica](docs/chrome-extension-progress.md#granit-batch-pilot-084)
+Con più codici, se mancano tutti i prezzi attesi, l’estensione conserva le offerte come **Risultato parziale**, chiude la propria scheda Granit e passa automaticamente al codice successivo. Con un solo codice la scheda resta aperta per il controllo dei prezzi.
+
+Se la finestra è ridotta a icona o la scheda di avanzamento non è attiva, l’estensione ricontrolla dopo un secondo. Se il problema persiste o la chiusura della scheda precedente è incerta, le ricerche Granit rimanenti vanno in pausa. Con **In pausa · attendi**, lascia terminare le altre ricerche. Quando compare **Da riprendere**, controlla i prezzi nelle eventuali schede Granit rimaste aperte e chiudile. Verifica gli account e premi **Riprendi ricerca** entro l’orario indicato. Per aggiornare un risultato parziale già acquisito, salva i dati che ti servono e avvia una nuova ricerca.
 
 **Recupero delle ricerche Chrome.** Lascia aperta la scheda originale dell’app. Puoi ricaricarla allo stesso indirizzo o usare **Riconnetti ricerca** dopo una disconnessione. Se chiudi o sposti la scheda in un’altra finestra, la ricerca viene fermata e cancellata. Una seconda scheda non può recuperarla. Se chiudi la finestra separata oppure chiudi o ricarichi la pagina di avanzamento, interrompi la ricerca. Puoi ancora consultare le offerte nella scheda originale.
 
@@ -189,7 +195,7 @@ Installazione manuale in Chrome:
 2. Attivare **Modalità sviluppatore**.
 3. Fare clic su **Carica estensione non pacchettizzata** e scegliere la cartella `chrome-mv3-pilot` indicata sopra, non la cartella `extension/` e non `.output/chrome-mv3`.
 4. Verificare che Chrome mostri l'ID `iecaedgjnjaihdmjignbdnkkbkemnmkd`.
-5. In un terminale separato eseguire `npm run dev`, quindi aprire `http://127.0.0.1:3000` oppure `http://localhost:3000`. L'indicatore deve mostrare **Estensione connessa**, **Versione 0.9.4** e **Protocollo 1**.
+5. In un terminale separato eseguire `npm run dev`, quindi aprire `http://127.0.0.1:3000` oppure `http://localhost:3000`. L'indicatore deve mostrare **Estensione connessa**, **Versione 0.9.5** e **Protocollo 1**.
 
 L'ID è stabile grazie alla chiave pubblica di sviluppo in `lib/extension/config.json`. La build locale consente messaggi esterni soltanto da `http://localhost:3000` e `http://127.0.0.1:3000`, con porta verificata anche dal service worker. La build `npm run extension:build:production` esclude la connessione locale e i permessi fornitore.
 
@@ -204,7 +210,7 @@ Per confrontare il codice `698369`:
 
 Il permesso opzionale `scripting` consente di leggere i dati visibili e usare i controlli di ricerca nella scheda dedicata. L'estensione usa `webRequest` per confermare la richiesta del filtro e l'eventuale blocco di accesso sulla stessa scheda. Entrambi sono richiesti insieme all'accesso al solo dominio Tecno Garden. Per provare il rifiuto, annullare la richiesta quando Chrome la mostra. I permessi sul sito si gestiscono da **Dettagli** dell'estensione in `chrome://extensions/`.
 
-Se Tecno Garden apre un nuovo catalogo senza confermare il filtro, l’estensione controlla il **Codice Tecno Garden** e i **Codici originali** di ogni articolo. Una confezione di filtri può riportare il codice esatto del contenuto solo nel titolo. In questo caso l’app mostra **Suggerimento · da verificare**. Controlla la compatibilità e la base del prezzo prima di confrontare una confezione con un pezzo singolo.
+Se Tecno Garden apre un nuovo catalogo senza confermare il filtro, l’estensione controlla il **Codice Tecno Garden** e i **Codici originali** di ogni articolo. Una confezione di filtri può riportare il codice esatto del contenuto solo nel titolo. In questo caso l’app mostra **Da verificare**. Controlla la compatibilità e la base del prezzo prima di confrontare una confezione con un pezzo singolo.
 
 Se Chrome conferma il codice inviato direttamente al catalogo, l’app può mostrare anche un unico suggerimento con un riferimento diverso. La corrispondenza resta da verificare. I suffissi come `/1` e `/10` restano distinti. **Nessun risultato** richiede la conferma della ricerca e un messaggio esplicito del fornitore. In caso di errore di lettura, controlla il portale.
 
@@ -216,7 +222,7 @@ Per verificare la ricerca singola Granit, usare ad esempio `698369`.
 4. Se tutti i prezzi mancano nell'app, controllare se la scheda Granit lasciata aperta mostra **Lordo** e **Netto** per `33270302`. Copiare la riga **[Granit] Dati commerciali** dalla console.
 5. Per l'articolo `33270302`, verificare il nome **GRANIT Filtro aria** e confrontare **Lordo**, **Netto**, IVA e disponibilità con la pagina dei risultati. Controllare anche la confezione da sei di `7154216` e la dicitura **da richiedere** di `17587698369`.
 6. Per verificare l'esito vuoto, cercare `182004340/10` dall'app. Quando Granit conferma zero risultati, Chrome chiude la scheda di lavoro e torna all'app con **Nessun risultato**.
-7. Cercare `35061504` dall'app. Quando Granit sceglie `35061508` come alternativa, verificare che l'app mostri entrambi i codici e le offerte contrassegnate **Suggerimento · da verificare**.
+7. Cercare `35061504` dall'app. Quando Granit sceglie `35061508` come alternativa, verificare che l'app mostri entrambi i codici e le offerte contrassegnate **Da verificare**.
 8. Se appare **Accesso richiesto**, aprire Granit e accedere dal portale. Se appare **Accesso da verificare**, annotare lo stato e l'indicatore di accesso visibile. Se appare **Accesso bloccato**, fermare la prova e usare il link manuale.
 9. Verificare anche il rifiuto e la revoca del permesso da **Dettagli** in `chrome://extensions/`. Il rifiuto deve fermarsi prima di aprire Granit. Controllare che le schede preesistenti restino aperte ai rispettivi indirizzi.
 
@@ -224,7 +230,7 @@ Il manifest del pilot continua a dichiarare `webRequest` soltanto per Tecno Gard
 
 #### Confronto manuale Errezeta Garden per `35061504`
 
-1. Con il pilot `0.9.4`, accedere dal portale nel profilo Chrome dell'estensione. Cercare `35061504` sul sito e aprire i dettagli di ciascuna offerta. [Errezeta Garden](https://errezetagarden.com/)
+1. Con il pilot `0.9.5`, accedere dal portale nel profilo Chrome dell'estensione. Cercare `35061504` sul sito e aprire i dettagli di ciascuna offerta. [Errezeta Garden](https://errezetagarden.com/)
 2. Tornare all'app, lasciare solo `35061504` nel campo e selezionare **Chrome Extension** e solo **Errezeta Garden**. Premere **Abilita Errezeta Garden** se necessario e poi **Cerca offerte**. Lasciare la scheda di lavoro in background e verificare **Metodo: Chrome Extension** nel risultato.
 3. Eseguire la stessa ricerca con **Cerca offerte**, selezionando solo **Errezeta Garden** e **Playwright**. Verificare prima che la scheda mostri **Connesso** e che la sessione appartenga allo stesso account usato nel portale.
 4. Affiancare sito, Chrome e Playwright per codice articolo. Confrontare tutte le offerte e varianti, riferimenti, prezzo di listino, prezzo cliente, IVA, disponibilità e confezione. Annotare l'ora e gli eventuali scostamenti. Una quantità di confezione senza base prezzo dichiarata resta **base prezzo non verificata**.
@@ -233,13 +239,13 @@ Il riferimento storico del 29 ottobre 2026 è una sola offerta Playwright per `3
 
 #### Confronto manuale Kramp per `698369` e `35061504`
 
-1. Con il pilot `0.9.4`, accedere a Kramp dal portale nello stesso profilo Chrome dell'estensione. [Kramp Italia](https://www.kramp.com/shop-it/it)
+1. Con il pilot `0.9.5`, accedere a Kramp dal portale nello stesso profilo Chrome dell'estensione. [Kramp Italia](https://www.kramp.com/shop-it/it)
 2. Nell'app inserire `698369` e selezionare **Chrome Extension** e solo **Kramp**. Premere **Abilita Kramp** se necessario e poi **Cerca offerte**. Lasciare la scheda di lavoro in background. Verificare che **Metodo: Chrome Extension** compaia nel risultato.
-3. Eseguire `35061504` con lo stesso pulsante, poi ripetere `698369`. Controllare che il titolo e le schede corrispondano al codice della ricerca corrente. Per `35061504` confrontare il codice articolo e i riferimenti con tutti i suffissi. Le corrispondenze con riferimenti differenti devono restare **Suggerimento · da verificare**.
+3. Eseguire `35061504` con lo stesso pulsante, poi ripetere `698369`. Controllare che il titolo e le schede corrispondano al codice della ricerca corrente. Per `35061504` confrontare il codice articolo e i riferimenti con tutti i suffissi. Le corrispondenze con riferimenti differenti devono restare **Da verificare**.
 4. Affiancare il portale e **Cerca offerte** con solo **Kramp**, **Playwright** e una sessione Playwright dello stesso account. Per ciascun codice articolo verificare **Lordo**, **Netto**, disponibilità, **Unità** e **Quantità per confezione**. Annotare l'ora e gli eventuali scostamenti. L'IVA e la base prezzo restano da verificare.
 5. Se Kramp mostra **Promo**, aprire **Netto** sul portale. Confrontare il prezzo in vigore con quello accanto a **Promo** nell’app, sia nella riga chiusa sia nei dettagli. Il prezzo barrato non deve comparire come prezzo netto. Se la promozione è finita, ripetere il controllo con un articolo in offerta.
 
-Chrome e Playwright aprono **Netto** nei risultati Kramp. Se manca un prezzo univoco, lo cercano anche nella scheda dello stesso articolo. Quando il prezzo resta ambiguo, l’app mostra **Non disponibile** e conserva gli altri dati dell’offerta.
+Chrome e Playwright aprono **Netto** nei risultati Kramp. Se manca un prezzo univoco, lo cercano anche nella scheda dello stesso articolo. Quando il prezzo resta ambiguo, l’app mostra **Prezzo non rilevato** e conserva gli altri dati dell’offerta.
 
 Per una verifica ancora incompleta usare **Apri Kramp** nel risultato. In caso di **Accesso bloccato**, terminare la prova dell'estensione e usare il portale manualmente. Il confronto storico Playwright del 30 ottobre riporta tre offerte per `698369` e due per `35061504`. [Checklist e risultati della Fase 5](docs/chrome-extension-progress.md)
 
