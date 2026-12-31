@@ -2,7 +2,7 @@
 
 ## Installa l’estensione
 
-Usa **Google Chrome** aggiornato su Windows o Mac, nel profilo di lavoro e in una finestra normale. Se vedi già **Estensione connessa**, passa alla prima ricerca. Per il nuovo confronto basta ricaricare la pagina al termine della ricerca.
+Usa **Google Chrome** aggiornato su Windows o Mac, nel profilo di lavoro e in una finestra normale. Se vedi già **Estensione connessa**, passa alla prima ricerca. Anche con la versione **0.9.4** puoi usare il nuovo confronto e il filtro **Solo disponibili**. Basta ricaricare la pagina al termine della ricerca.
 
 **Solo se il referente ti invia un aggiornamento dell’estensione**, termina la ricerca e cancella i risultati. Sostituisci il contenuto della cartella già installata con i file estratti dal nuovo ZIP. In `chrome://extensions/` premi **Ricarica** su Ricambi Chiari, poi ricarica l’app.
 
@@ -62,7 +62,7 @@ Quando leggi **Ricerca terminata**, seleziona un’offerta per vedere i dettagli
 
 Inserisci fino a **10 codici**, uno per riga, conservando zeri iniziali, barre e suffissi. Con due codici il pulsante diventa **Cerca 2 codici**. Una nuova ricerca sostituisce i risultati precedenti.
 
-Con Granit e più codici serve la **Finestra separata**. Con l’estensione 0.9.5, se mancano prezzi, la ricerca conserva le offerte parziali e **prosegue automaticamente**. Con un solo codice la scheda può restare aperta per controllare i prezzi.
+Con Granit e più codici serve la **Finestra separata**. Se mancano tutti i prezzi attesi, la versione **0.9.4** può chiederti di riprendere la ricerca. La versione facoltativa **0.9.5** conserva le offerte parziali e passa al codice successivo quando riesce a chiudere la propria scheda e a tornare all’avanzamento. Se compare **In pausa**, segui le istruzioni più sotto. Con un solo codice la scheda può restare aperta per controllare i prezzi.
 
 ---
 
@@ -75,6 +75,8 @@ Con Granit e più codici serve la **Finestra separata**. Con l’estensione 0.9.
 5. Le **due pagine sovrapposte** copiano il codice della riga. Accanto a un articolo copiano il codice del fornitore. Se compare un campo di testo, copia a mano. La **freccia verso l’alto a destra** apre il portale in una nuova scheda. Apri la riga dell’articolo per leggere i dettagli.
 
 **Prezzo non rilevato** significa che il prezzo cliente manca. Il prodotto può essere disponibile. Verifica il prezzo sul portale, soprattutto per Granit. Un prezzo basso potrebbe riferirsi a un pezzo, a una confezione o a un diverso trattamento IVA.
+
+Per Kramp, **Disponibile a magazzino** indica la disponibilità. Apri l’articolo per leggere l’orario limite dell’ordine e la data riportata dal fornitore. La data non garantisce la consegna.
 
 ### Come leggere i risultati
 

@@ -15,6 +15,8 @@ const reply = {
 };
 const imageUrl = "https://www.tecnogarden.com/ProductsResources/sample.png";
 const available = "Disponibile";
+const krampExactStock = "Disponibile a magazzino Ordina prima delle 17:00 1 il 05/01";
+const krampCompatibleStock = "Disponibile a magazzino Ordina prima delle 17:00 1 il 06/01";
 function tecno(code, title, price, nature, references = code) {
   return {
     supplierCode: code, title, customerPriceLabel: price, nature, references, vatLabel: "+ IVA",
@@ -44,8 +46,8 @@ function products(query) {
     ],
     errezeta: [errezeta("BS698369", "Filtro aria", "4,06 €"), errezeta("BS004216", "Kit filtri", "20,64 €")],
     kramp: [
-      { ...kramp(air, "Filtro aria Sprint", "3,45 €", air), grossPriceLabel: "6,34 €", promotion: true },
-      { ...kramp("992352", "Filtro aria", "7,33 €", air), alternativeCodesLabel: "698369/0" },
+      { ...kramp(air, "Filtro aria Sprint", "3,45 €", air), availabilityText: krampExactStock, grossPriceLabel: "6,34 €", promotion: true },
+      { ...kramp("992352", "Filtro aria", "7,33 €", air), availabilityText: krampCompatibleStock, alternativeCodesLabel: "698369/0" },
     ],
     granit: Array.from({ length: 9 }, (_, i) => ({
       supplierCode: "GR-" + (100 + i), references: i < 3 ? air : "0698369", title: i < 3 ? "Filtro aria" : "Ricambio motore",
@@ -133,7 +135,7 @@ export async function checkPurchasing(context, app, version) {
   const before = await page.evaluate(() => window.testMessages.length);
   assert.deepEqual(await page.locator("thead th").allTextContents(), ["Codice cercato", "Tecno Garden", "Errezeta Garden", "Kramp", "Granit"]);
   assert.match(await cell(air, "tecnogarden").innerText(), /4,06\s€[\s\S]+Esatto[\s\S]+1,60\s€/);
-  assert.match(await cell(air, "kramp").innerText(), /3,45\s€/);
+  assert.match(await cell(air, "kramp").innerText(), /3,45\s€[\s\S]+Esatto[\s\S]+Disponibile[\s\S]+Compatibile disponibile[\s\S]+7,33\s€/);
   assert.match(await cell(air, "granit").innerText(), /Prezzo non rilevato[\s\S]+Disponibile[\s\S]+Parziale/);
   assert.doesNotMatch(await cell(belt, "errezeta").innerText(), /€/);
   assert.match(await cell(typo, "tecnogarden").innerText(), /Esito non verificato/);
@@ -186,6 +188,19 @@ export async function checkPurchasing(context, app, version) {
   await capture("05-supplier-1920", filterRow);
   await button("Confronto").click();
   await filter("Disponibilità").selectOption("available");
+  assert.ok(!await offer(filterRow, "GR-102").isVisible());
+  for (const [item, kind, stock] of [
+    [kramp, "exact_reference", krampExactStock],
+    [offer(filterRow, "992352"), "supplier_declared_compatibility", krampCompatibleStock],
+  ]) {
+    assert.ok(await item.isVisible());
+    assert.equal(await item.getAttribute("data-match"), kind);
+    const summary = item.locator("summary");
+    assert.ok(await summary.getByText("Disponibile", { exact: true }).isVisible());
+    await summary.click();
+    assert.ok(await item.getByText(stock, { exact: true }).isVisible());
+    await summary.click();
+  }
   await filter("Tipo di articolo").selectOption("aftermarket");
   await page.getByLabel("Solo con prezzo").check();
   assert.equal(await page.locator("details[data-offer]:visible").count(), 1);

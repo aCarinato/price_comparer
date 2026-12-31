@@ -80,15 +80,50 @@ test("Italian currency, valid zero, missing and unsortable source text", () => {
 test("stock recognises explicit supplier language, never embedded positive words or contradictory messages", () => {
   for (const [value, examples] of Object.entries({
     available: ["Disponibile.", "DISPONIBILE", " Disponibile  a magazzino ", "Fornibile da subito - a magazzino.",
+      "Disponibilità: 12", "Fornibile da subito-a magazzino",
       "Disponibile a magazzino Ordina prima delle 17:00..."],
-    unavailable: ["Non disponibile", "NON DISPONIBILE A MAGAZZINO", "Non più fornibile.", "Esaurito", "Indisponibile"],
+    unavailable: ["Non disponibile", "NON DISPONIBILE A MAGAZZINO", "Non più fornibile.", "Esaurito", "Indisponibile",
+      "Temporaneamente non disponibile", "Esaurita"],
     incoming: ["In arrivo", "IN ARRIVO A MAGAZZINO", "in arrivo a magazzino indicativamente il 04.01.27"],
     on_request: ["DA RICHIEDERE", "Su richiesta."],
     unknown: [undefined, "", "   ", "Disponibilità limitata", "non è disponibile", "Disponibile / esaurito",
-      "Disponibile solo su richiesta", "NON DISPONIBILE - in arrivo", "Non disponibile o disponibile", "domani", "€ 3,45"],
+      "Disponibile solo su richiesta", "NON DISPONIBILE - in arrivo", "Non disponibile o disponibile", "domani", "€ 3,45",
+      "Disponibilità: 12 giorni", "Disponibilità: 12 su richiesta", "Verifica disponibilità"],
   })) {
     for (const text of examples) assert.equal(availability(text), value, String(text));
   }
+});
+
+for (const availabilityText of [
+  "Disponibile a magazzino Ordina prima delle 17:00 1 il 05/01",
+  "Disponibile a magazzino Ordina prima delle 17:00 1 il 06/01",
+]) {
+  test("Kramp stock, filter, representative and relevance order · " + availabilityText, () => {
+    const item = Object.freeze({ ...exact, supplier: "kramp" as const, supplierName: "Kramp", availabilityText });
+    const incoming = { ...item, availabilityText: "In arrivo", customerPrice: price(1) };
+    const unknown = { ...item, availabilityText: undefined };
+    const unpriced = { ...item, customerPrice: undefined };
+    const offers = [unknown, incoming, item];
+    assert.equal(availability(availabilityText), "available");
+    assert.deepEqual(offers.filter(offer => matches(offer, { ...noFilters, stock: "available" })), [item]);
+    assert.equal(representative(offers), item);
+    assert.deepEqual(ordered(offers, "relevance"), [item, incoming, unknown]);
+    assert.deepEqual(ordered(offers, "asc"), [incoming, unknown, item]);
+    assert.ok(matches(unpriced, { ...noFilters, stock: "available" }));
+    assert.ok(!matches(unpriced, { ...noFilters, stock: "available", priced: true }));
+    assert.equal(item.availabilityText, availabilityText);
+  });
+}
+
+test("Kramp metadata must follow an explicit stock statement with no conflicting information", () => {
+  const label = "Disponibile a magazzino Ordina prima delle 17:00 1 il 05/01";
+  assert.equal(availability("DISPONIBILE A MAGAZZINO\nOrdina prima delle 16:30  1 il 29/02"), "available");
+  for (const text of [
+    "Non " + label, "Forse " + label, label + " / Esaurito", label + " solo su richiesta",
+    "Disponibile a magazzino 1 il 05/01", "Ordina prima delle 17:00 1 il 05/01",
+    label.replace("17:00", "24:61"), label.replace("1 il", "0 il"), label.replace("05/01", "31/04"),
+    label.replace("05/01", "00/01"), label.replace("05/01", "06/13"), label + "/2027",
+  ]) assert.equal(availability(text), "unknown", text);
 });
 
 test("sorting keeps match groups and stable ties, both directions put unsortable prices last", () => {

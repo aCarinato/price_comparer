@@ -14,15 +14,26 @@ export const stockLabels: Record<Availability, string> = {
   unknown: "Da verificare", unavailable: "Non disponibile",
 };
 
-// Recognise complete stock statements. A delivery cut-off describes ordering,
-// never a promise of delivery. Preserve the full text on the supplier's offer.
+// Kramp appends an order cutoff and "1 il DD/MM" to its warehouse statement.
+// Check the shape of the metadata only. The label gives no year or delivery guarantee.
+const daysByMonth = [31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+function krampWarehouseStock(value: string) {
+  const match = /^disponibile a magazzino ordina prima delle (?:[01]\d|2[0-3]):[0-5]\d 1 il (\d{2})\/(\d{2})$/.exec(value);
+  if (!match) return false;
+  const day = Number(match[1]);
+  const month = Number(match[2]);
+  return month >= 1 && month <= 12 && day >= 1 && day <= daysByMonth[month - 1];
+}
+
+// Recognise complete stock statements and preserve the original supplier text.
 export function availability(text?: string): Availability {
   const value = text?.toLocaleLowerCase("it-IT").replace(/\s+/g, " ").trim().replace(/[.!]+$/, "").trim();
   if (!value) return "unknown";
-  if (/^(?:non (?:più )?(?:disponibile|fornibile)(?: a magazzino)?|esaurito|indisponibile)$/.test(value)) return "unavailable";
+  if (/^(?:non (?:più )?(?:disponibile|fornibile)(?: a magazzino)?|temporaneamente non disponibile|esaurit[oa]|indisponibile)$/.test(value)) return "unavailable";
   if (/^(?:da richiedere|su richiesta)$/.test(value)) return "on_request";
   if (/^in arrivo(?: a magazzino)?(?: (?:indicativamente )?(?:il )?\d{1,2}[./-]\d{1,2}[./-]\d{2,4})?$/.test(value)) return "incoming";
-  if (/^(?:disponibile(?: a magazzino)?|fornibile da subito(?: [-–] a magazzino)?)(?:[.,]? ordina prima delle \d{1,2}[:.]\d{2})?$/.test(value)) return "available";
+  if (krampWarehouseStock(value) || /^disponibilità: [1-9]\d*$/.test(value)) return "available";
+  if (/^(?:disponibile(?: a magazzino)?|fornibile da subito(?: *[-–] *a magazzino)?)(?:[.,]? ordina prima delle (?:[01]?\d|2[0-3])[:.][0-5]\d)?$/.test(value)) return "available";
   return "unknown";
 }
 

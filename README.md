@@ -7,7 +7,9 @@
 
 Su Vercel seleziona **Import single project** per Next.js nella radice `./`. Imposta `NEXT_PUBLIC_APP_MODE=pilot` per Production e Preview e proteggi anche il dominio di produzione prima di consentire l’accesso. L’app **Beta** usa solo Chrome e propone **Finestra separata**. Il limite è di 10 codici.
 
-**Aggiornamento dell’interfaccia** · Pubblica solo l’app sullo stesso dominio e ricarica la pagina al termine della ricerca. L’estensione già installata resta invariata. Le versioni di app ed estensione sono indipendenti. [Regole di confronto e prove offline](docs/results-comparison.md).
+**Aggiornamento dell’interfaccia** · Pubblica solo l’app sullo stesso dominio e ricarica la pagina al termine della ricerca. L’estensione **0.9.4** già installata supporta il confronto e la correzione della disponibilità Kramp. Le versioni di app ed estensione sono indipendenti. [Regole di confronto e prove offline](docs/results-comparison.md).
+
+**Estensione 0.9.5 facoltativa** · Richiede un aggiornamento separato in Chrome per la prosecuzione automatica delle ricerche Granit con prezzi mancanti. La pubblicazione su Vercel lascia invariata l’estensione installata.
 
 Per la prima installazione l’estensione va preparata sul Mac dopo aver verificato il dominio HTTPS stabile. Sostituisci il dominio di esempio con quello reale.
 
@@ -138,7 +140,7 @@ Con più codici la tabella mostra il prezzo cliente dell’articolo esatto, anch
 
 ### Estensione Chrome locale
 
-Il pilot **0.9.5** confronta i fornitori in parallelo anche per un solo codice. Scegli **Chrome Extension** e usa **Abilita** per concedere il permesso ai singoli siti. **Sito abilitato** indica solo il permesso Chrome. Le sessioni di Playwright restano separate.
+L’estensione confronta i fornitori in parallelo anche per un solo codice. Scegli **Chrome Extension** e usa **Abilita** per concedere il permesso ai singoli siti. **Sito abilitato** indica solo il permesso Chrome. Le sessioni di Playwright restano separate.
 
 Quando scegli Chrome Extension o selezioni un fornitore abilitato, l’estensione controlla l’accesso in una scheda temporanea. La verifica apre la pagina iniziale del portale senza inviare codici prodotto. Dopo **Abilita**, premi **Verifica**. Durante il controllo compare **Verifica in corso…**.
 
@@ -156,11 +158,11 @@ La finestra separata usa lo stesso profilo. Lascia che l’estensione gestisca l
 
 **Batch Granit sperimentale.** Mantieni visibile la finestra separata senza ridurla a icona. Chrome seleziona una nuova scheda Granit per ciascun codice e torna alla scheda di avanzamento tra una ricerca e l’altra. Durante la prova la finestra separata è tornata in primo piano a ogni nuova ricerca, interrompendo il lavoro nella finestra principale. Gli altri fornitori lavorano in background.
 
-Il pilot **0.9.5** attende fino a 12 secondi dalla comparsa dei risultati Granit se mancano prezzi netti attesi o disponibilità. Le offerte **da richiedere** o **non più fornibile** possono essere senza prezzo. Il riepilogo indica quante ricerche completate hanno restituito risultati parziali. Apri il codice per vedere quante offerte Granit sono rimaste senza prezzo netto.
+Le estensioni **0.9.4** e **0.9.5** attendono fino a 12 secondi dalla comparsa dei risultati Granit se mancano prezzi netti attesi o disponibilità. Le offerte **da richiedere** o **non più fornibile** possono essere senza prezzo. Il riepilogo indica quante ricerche completate hanno restituito risultati parziali. Apri il codice per vedere quante offerte Granit sono rimaste senza prezzo netto.
 
-Con più codici, se mancano tutti i prezzi attesi, l’estensione conserva le offerte come **Risultato parziale**, chiude la propria scheda Granit e passa automaticamente al codice successivo. Con un solo codice la scheda resta aperta per il controllo dei prezzi.
+Con più codici, se mancano tutti i prezzi attesi, entrambe conservano il **Risultato parziale**. La **0.9.4** può lasciare la scheda aperta e sospendere i codici successivi. La **0.9.5** prova a chiudere la propria scheda e passa automaticamente al codice successivo quando torna alla scheda di avanzamento. Con un solo codice la scheda resta aperta per il controllo dei prezzi.
 
-Se la finestra è ridotta a icona o la scheda di avanzamento non è attiva, l’estensione ricontrolla dopo un secondo. Se il problema persiste o la chiusura della scheda precedente è incerta, le ricerche Granit rimanenti vanno in pausa. Con **In pausa · attendi**, lascia terminare le altre ricerche. Quando compare **Da riprendere**, controlla i prezzi nelle eventuali schede Granit rimaste aperte e chiudile. Verifica gli account e premi **Riprendi ricerca** entro l’orario indicato. Per aggiornare un risultato parziale già acquisito, salva i dati che ti servono e avvia una nuova ricerca.
+Se la finestra è ridotta a icona o la scheda di avanzamento non è attiva, la **0.9.5** ricontrolla dopo un secondo. Se il problema persiste o la chiusura della scheda precedente è incerta, le ricerche Granit rimanenti vanno in pausa. Con **In pausa · attendi**, lascia terminare le altre ricerche. Quando compare **Da riprendere**, controlla i prezzi nelle eventuali schede Granit rimaste aperte e chiudile. Verifica gli account e premi **Riprendi ricerca** entro l’orario indicato. Per aggiornare un risultato parziale già acquisito, salva i dati che ti servono e avvia una nuova ricerca.
 
 **Recupero delle ricerche Chrome.** Lascia aperta la scheda originale dell’app. Puoi ricaricarla allo stesso indirizzo o usare **Riconnetti ricerca** dopo una disconnessione. Se chiudi o sposti la scheda in un’altra finestra, la ricerca viene fermata e cancellata. Una seconda scheda non può recuperarla. Se chiudi la finestra separata oppure chiudi o ricarichi la pagina di avanzamento, interrompi la ricerca. Puoi ancora consultare le offerte nella scheda originale.
 
